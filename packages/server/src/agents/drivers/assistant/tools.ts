@@ -30,8 +30,11 @@ const KINDS: Record<string, StepKind> = {
   edit_collection: 'edit',
   create_page: 'edit',
   rename_page: 'edit',
+  add_rows: 'edit',
+  order_rows: 'move',
   move_page: 'move',
   trash_page: 'delete',
+  restore_page: 'edit',
 }
 
 /** 输入里拿来当一行标题的字段，按先后取第一个有值的 */

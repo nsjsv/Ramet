@@ -1,4 +1,5 @@
-// ---------- 合集：read_collection / set_props / create_collection / edit_collection（在合集里建行是 hub.mjs 的 create_page 带 props） ----------
+// ---------- 合集：read_collection / set_props / add_rows / order_rows / create_collection / edit_collection ----------
+// 在合集里建一行也可以用 hub.mjs 的 create_page 带 props，删行用它的 trash_page。
 // 读走「能看见」、写走「能改」，权限判定与值的换算校验全在中心端点（routes/collection-tools.ts），这里只带凭证、把返回的结构排成文字。
 import { broken, declined, failure, reply } from '../lib.mjs'
 
@@ -11,14 +12,15 @@ function collectionIdOf(raw) {
 const quote = (title) => `「${title || '无标题'}」`
 
 function propLine(p) {
-  const detail = [p.type, ...(p.options?.length ? [p.options.join(' / ')] : []), ...(p.note ? [p.note] : [])]
+  const options = p.groups ? p.groups.map(([group, names]) => `${group}：${names.join(' / ') || '（没有选项）'}`).join('；') : (p.options ?? []).join(' / ')
+  const detail = [p.type, ...(options ? [options] : []), ...(p.note ? [p.note] : [])]
   return `${p.name}（${detail.join('，')}）`
 }
 
 function render(body) {
   const out = [`# 合集${quote(body.title)} collection:${body.id}`]
   out.push(body.props.length ? `属性：名称（行的标题）；${body.props.map(propLine).join('；')}` : '属性：只有名称（行的标题）')
-  if (body.views.length) out.push(`视图：${body.views.map((v) => `${quote(v.name)}（${v.layout}，id ${v.id}）`).join('、')}`)
+  if (body.views.length) out.push('视图：', ...body.views.map((v) => `- ${quote(v.name)}（${v.layout}，id ${v.id}）${v.settings?.length ? `：${v.settings.join('；')}` : ''}`))
   const extra = [
     ...(body.where?.length ? [`条件：${body.where.join('；')}`] : []),
     ...(body.sort?.length ? [`排序：${body.sort.join('，')}`] : []),
@@ -40,16 +42,25 @@ function render(body) {
 }
 
 /** create_collection / edit_collection 共用的 ops 说明（与 collections/ai-schema.ts 的演练同口径） */
+const VIEW_FIELDS = 'group_by?, date_by?, where?, sort?, shown?, cover?, card_size?'
 const OPS_HELP =
-  'ops 是按顺序执行的步骤（后面的步骤能用前面刚加的属性），有一步不行就整批不改：' +
+  'ops 是按顺序执行的步骤（后面的步骤能用前面刚加的属性），有一步不行就整批不改。' +
   '{ op: "add_prop", name, type, options?, formula?, prefix?, prompt?, target?, two_way?, reverse_name?, single?, relation?, of?, fn? } 加属性，' +
   'type 用 text 文本 / number 数字 / select 单选 / multi_select 多选 / status 状态 / date 日期 / checkbox 复选框 / url / email / phone / person 人员 / ' +
   'files 文件 / created_time / edited_time / created_by / edited_by / unique_id 自动编号（prefix 前缀）/ formula 公式（formula 写 [单价] * [数量]）/ ' +
   'ai AI 属性（prompt 写要 AI 按每行填什么）/ relation 关联（target 填对方合集 collection:<id>，可以是这个合集自己；two_way 时对方多一个反向关联，reverse_name 是它的名字；single 只能关联一行）/ ' +
   'rollup 汇总（relation 填本合集的关联属性名，of 填对方合集的属性名，fn 如 count、sum、average、min、max、earliest、latest、show_original）；' +
-  '单选 / 多选 / 状态的 options 是选项名列表（状态的选项可写 { name, group: 未开始 | 进行中 | 已完成 }）。' +
-  '{ op: "rename_prop", prop, name }，{ op: "delete_prop", prop }（只摘定义，值还在，可以从版本历史恢复），{ op: "add_options", prop, options }，' +
-  '{ op: "add_view", name, layout: table | board | list | gallery | calendar | timeline, group_by?, date_by?, where?, sort? }（看板按单选 / 状态分列，日历 / 时间线按日期属性排；where / sort 写法同 read_collection），' +
+  '单选 / 多选 / 状态的 options 是选项名列表，也可写 { name, color?, group? }（color：gray brown orange yellow green blue purple pink red；group 只用于状态：未开始 | 进行中 | 已完成）。' +
+  `{ op: "add_view", name, layout: table | board | list | gallery | calendar | timeline, ${VIEW_FIELDS} } 加视图：` +
+  'group_by 按哪个单选 / 状态分组（看板按它分列），date_by 日历 / 时间线按哪个日期排，where / sort 写法同 read_collection，' +
+  'shown 显示哪些属性、按什么顺序（不写 = 全部），cover（page 页面封面 | none | 文件属性名）和 card_size（s | m | l）只用于画廊。'
+const EDIT_HELP =
+  '属性、选项、视图都按名字指。at = 排到第几个（从 1 数）。' +
+  '{ op: "edit_prop", prop, name?, type?, at?, 以及这种类型的配置 formula / prefix / prompt / single / relation、of、fn }' +
+  '（改类型不动各行的值，新类型读不出来的显示为空，改回去还在），' +
+  '{ op: "delete_prop", prop }（只摘定义，值还在，可以从版本历史恢复），' +
+  '{ op: "add_options", prop, options }，{ op: "edit_option", prop, option, name?, color?, group?, at? }（改名后各行跟着变），{ op: "delete_option", prop, option }（选着它的行这一格变空），' +
+  `{ op: "edit_view", view, name?, layout?, at?, ${VIEW_FIELDS} }（只改给了的；where / sort 给 [] = 清掉，group_by / shown 给 null = 不分组 / 全部显示），{ op: "delete_view", view }，` +
   '{ op: "rename", title } 改合集名。'
 
 const opsSchema = { type: 'array', description: '按顺序执行的步骤，见工具说明', items: { type: 'object', properties: { op: { type: 'string' } }, required: ['op'], additionalProperties: true } }
@@ -64,11 +75,11 @@ export const tools = [
       description:
         '读取一个 Ramet 合集（像数据库的一张表）：返回属性（列）、视图和行，每一行带它的属性值。' +
         '正文里的 集合「名」 collection:<id> 就是合集；read_page 读到合集页时也会提示用这个工具。' +
-        '缺省读全部行、按手动顺序；给 view 则按那个视图的筛选和排序读。也可以临时筛选：where 是条件列表，每条 { prop: 属性名, op, value }，' +
+        '视图后面写着它的分组、筛选、排序和显示哪些属性。缺省读全部行、按手动顺序；给 view 则按那个视图的筛选和排序读。也可以临时筛选：where 是条件列表，每条 { prop: 属性名, op, value }，' +
         'op 用 = != > < >= <= 包含 不包含 为空 不为空（或 read_collection 报错里列出的运算），value 照显示的写法填（选项名、用户名、YYYY-MM-DD）；' +
         'sort 是 [{ prop, dir: asc | desc }]；query 是关键词（在名称和属性值里找）。合集大时用条件筛，不要一页页翻。' +
         '每一行本身也是页面，返回的 page:<行id> 可以用 read_page 读它的正文。' +
-        '改行的属性用 set_props；在合集里新建一行用 create_page（parentId 填合集 id，props 填属性值）。',
+        '改行的属性用 set_props，加行用 add_rows，删行用 trash_page，改属性和视图用 edit_collection。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -86,6 +97,7 @@ export const tools = [
         },
         required: ['collectionId'],
       },
+      annotations: { readOnlyHint: true },
     }),
     run: async (args, { call }) => {
       const id = collectionIdOf(args.collectionId)
@@ -109,7 +121,7 @@ export const tools = [
     define: () => ({
       name: 'set_props',
       description:
-        '改合集里一行或几行的属性值（同一个合集，一次最多 100 行），也可以给一行改标题（名称）。' +
+        '改合集里行的属性值和标题（同一个合集，一次最多 100 行）。几行填同样的值：给 rowIds 和 props；各填各的：给 rows，每项 { rowId, props?, title? }。' +
         'props 的键是属性名，值照 read_collection 显示的写法填：单选 / 状态填选项名，多选、人员、关联填名字的列表' +
         '（人员填成员的用户名，关联填对方行的 page:<行id> 或标题），日期填 YYYY-MM-DD（区间写成「开始 → 结束」），' +
         '数字填数字，复选框填 true / false；填 null 或空字符串清空。公式、汇总、创建时间这类算出来的属性改不了。' +
@@ -120,17 +132,67 @@ export const tools = [
           rowIds: { type: 'array', items: { type: 'string' }, description: '要改的行：行 id 或 page:<行id>' },
           props: { type: 'object', description: '属性名 → 新的值', additionalProperties: true },
           title: { type: 'string', description: '新标题（名称）；只能在改一行时给' },
+          rows: {
+            type: 'array',
+            description: '每行各改各的（给了它就不用 rowIds / props / title）',
+            items: { type: 'object', properties: { rowId: { type: 'string' }, props: { type: 'object', additionalProperties: true }, title: { type: 'string' } }, required: ['rowId'] },
+          },
         },
-        required: ['rowIds'],
       },
     }),
     run: async (args, { call }) => {
-      const rowIds = Array.isArray(args.rowIds) ? args.rowIds : typeof args.rowIds === 'string' ? [args.rowIds] : []
-      const body = { rowIds, ...(args.props !== undefined ? { props: args.props } : {}), ...(typeof args.title === 'string' ? { title: args.title } : {}) }
+      const rowIds = typeof args.rowIds === 'string' ? [args.rowIds] : args.rowIds
+      const body = args.rows !== undefined ? { rows: args.rows } : { rowIds, props: args.props, title: args.title }
       const r = await call('/api/ramet/rows/set', { method: 'POST', body })
       if (declined(r)) return declined(r)
       if (broken(r)) return failure('没有改成', r)
       return reply(`已改合集「${r.json.collection.title || '无标题'}」里的 ${r.json.count} 行。`)
+    },
+  },
+  {
+    name: 'add_rows',
+    define: () => ({
+      name: 'add_rows',
+      description: '在合集末尾新建一行或多行（一次最多 100 行，按给的先后）。每行：title 名称，props 属性值（写法同 set_props），text 正文（markdown）。有一行不对就都不建。返回新行的 page:<id>。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          collectionId: { type: 'string', description: '合集 id，或 collection:<id>' },
+          rows: {
+            type: 'array',
+            items: { type: 'object', properties: { title: { type: 'string' }, props: { type: 'object', additionalProperties: true }, text: { type: 'string' } }, required: ['title'] },
+          },
+        },
+        required: ['collectionId', 'rows'],
+      },
+    }),
+    run: async (args, { call }) => {
+      const r = await call('/api/ramet/rows/add', { method: 'POST', body: { collectionId: args.collectionId, rows: args.rows } })
+      if (declined(r)) return declined(r)
+      if (broken(r)) return failure('没有建成', r)
+      const lines = r.json.ids.map((id, i) => `- page:${id}${quote(String(args.rows[i]?.title ?? '').trim())}`)
+      return reply(`已在合集${quote(r.json.collection.title)}里新建 ${lines.length} 行：\n${lines.join('\n')}`)
+    },
+  },
+  {
+    name: 'order_rows',
+    define: () => ({
+      name: 'order_rows',
+      description: '排合集里行的手动顺序（没设排序的视图按它显示，看板每一列里的先后也是它）：把 rowIds 按给的先后排到 after 那一行后面，after 给 null = 排到最前。一次最多 100 行。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          rowIds: { type: 'array', items: { type: 'string' }, description: '要挪的行，按想要的先后' },
+          after: { type: ['string', 'null'], description: '排在哪一行后面；null = 最前' },
+        },
+        required: ['rowIds', 'after'],
+      },
+    }),
+    run: async (args, { call }) => {
+      const r = await call('/api/ramet/rows/move', { method: 'POST', body: { rowIds: args.rowIds, after: args.after ?? null } })
+      if (declined(r)) return declined(r)
+      if (broken(r)) return failure('没有排成', r)
+      return reply(`已排好合集${quote(r.json.collection.title)}里 ${r.json.count} 行的顺序。`)
     },
   },
   {
@@ -141,7 +203,7 @@ export const tools = [
         '新建一个合集（像数据库的一张表），默认放在当前页下；给 parentId 则放在那个页面下（只能是普通页面，同一个空间）。' +
         '新合集自带一个「状态」属性和一个表格视图；ops 里加了同名的「状态」就换成你定义的。' +
         OPS_HELP +
-        '返回新合集的 collection:<id>，之后用 create_page（parentId 填它）往里加行。',
+        '返回新合集的 collection:<id>，之后用 add_rows 往里加行。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -164,7 +226,7 @@ export const tools = [
     name: 'edit_collection',
     define: () => ({
       name: 'edit_collection',
-      description: '改一个合集的结构：属性、选项、视图、合集名（改行的值用 set_props）。' + OPS_HELP,
+      description: '改一个合集的结构：属性、选项、视图、合集名（改行的值用 set_props）。改之前先用 read_collection 看现在是什么样。' + OPS_HELP + EDIT_HELP,
       inputSchema: {
         type: 'object',
         properties: {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { newStatusOptions, newView, parseCollection, pickView, readValue, TITLE_PROP_ID } from '@ramet/shared/collection-model'
+import { newStatusOptions, newView, parseCollection, pickView, posAt, readValue, TITLE_PROP_ID } from '@ramet/shared/collection-model'
 import {
   addOption,
   addProp,
@@ -13,7 +13,6 @@ import {
   moveProp,
   moveView,
   newPropId,
-  posAt,
   renameProp,
   renameView,
   restoreCollection,

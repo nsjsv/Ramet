@@ -19,6 +19,7 @@ import {
   parseCfg,
   parseCollection,
   pickView,
+  posAt,
   TITLE_PROP_ID,
   typeHasOptions,
   type CardSize,
@@ -75,16 +76,6 @@ function takenIds(doc: Y.Doc): Set<string> {
   }
   for (const view of schema.views) ids.add(view.id)
   return ids
-}
-
-/** 把一项排到「其余各项排好序后的第 index 个」：取前后两项 pos 的中点（两端各外扩 1） */
-export function posAt(sorted: readonly number[], index: number): number {
-  const i = Math.max(0, Math.min(index, sorted.length))
-  const lo = sorted[i - 1]
-  const hi = sorted[i]
-  if (lo === undefined) return hi === undefined ? 0 : hi - 1
-  if (hi === undefined) return lo + 1
-  return lo + (hi - lo) / 2
 }
 
 const nextPos = (positions: readonly number[]): number => (positions.length === 0 ? 0 : Math.max(...positions) + 1)

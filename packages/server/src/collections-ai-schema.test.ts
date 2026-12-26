@@ -175,6 +175,112 @@ describe('edit_collection', () => {
     expect((await schemaOf(c.id)).props.map((p) => p.name)).toEqual([c.status.name, '工时'])
   })
 
+  test('改属性：改名、改类型（旧值不丢，改回来还在）、改配置、排顺序；引用着它的公式坏了会说出来', async () => {
+    const t = await team()
+    const c = await newCollection(t)
+    const token = mintPageToken(t.member.id, 'fake')
+    expect((await editSchema(token, c.id, [
+      { op: 'add_prop', name: '点数', type: 'number' },
+      { op: 'add_prop', name: '双倍', type: 'formula', formula: '[点数] * 2' },
+      { op: 'add_prop', name: '编号', type: 'unique_id', prefix: 'A' },
+    ])).status).toBe(200)
+    const points = (await schemaOf(c.id)).props.find((p) => p.name === '点数')!
+    const row = await newRow(t, c.id, '甲', { [points.id]: 5 })
+    const valueOf = async (name: string) => new Map((await read(token, c.id)).body.rows.find((r) => r.id === row)!.values).get(name)
+
+    const res = await editSchema(token, c.id, [
+      { op: 'edit_prop', prop: '编号', name: '序号', prefix: 'BN', at: 1 },
+      { op: 'edit_prop', prop: '双倍', formula: '[点数] * 3' },
+    ])
+    expect(res.status).toBe(200)
+    const schema = await schemaOf(c.id)
+    expect(schema.props.map((p) => p.name)).toEqual(['序号', c.status.name, '点数', '双倍'])
+    expect(schema.props[0]!.cfg.prefix).toBe('BN')
+    expect(await valueOf('双倍')).toBe('15')
+
+    const broken = await editSchema(token, c.id, [{ op: 'edit_prop', prop: '点数', type: '复选框' }])
+    expect(broken.body.changes!.join()).toContain('公式 「双倍」')
+    expect(await valueOf('点数')).toBeUndefined()
+    await editSchema(token, c.id, [{ op: 'edit_prop', prop: '点数', type: 'number' }])
+    expect([await valueOf('点数'), await valueOf('双倍')]).toEqual(['5', '15'])
+
+    for (const [op, has] of [
+      [{ op: 'edit_prop', prop: '点数', formula: '1' }, '没有 formula 可改'],
+      [{ op: 'edit_prop', prop: '点数', type: 'relation' }, '用 add_prop'],
+      [{ op: 'edit_prop', prop: '点数' }, '至少要改一样'],
+      [{ op: 'edit_prop', prop: '点数', at: 0 }, '从 1 数'],
+    ] as const) expect((await editSchema(token, c.id, [op])).body.error).toContain(has)
+  })
+
+  test('改选项：改名后各行跟着变，换颜色、换组、排顺序；删掉后选着它的格子变空', async () => {
+    const t = await team()
+    const c = await newCollection(t)
+    const token = mintPageToken(t.member.id, 'fake')
+    const doing = c.status.options.find((o) => o.id === c.doing)!.name
+    const row = await newRow(t, c.id, '甲', { [c.status.id]: c.doing })
+    const statusOf = async () => new Map((await read(token, c.id)).body.rows.find((r) => r.id === row)!.values).get(c.status.name)
+    expect((await editSchema(token, c.id, [
+      { op: 'add_options', prop: c.status.name, options: [{ name: '等你试', group: '进行中', color: 'purple' }, { name: '不做了', group: '已完成' }] },
+      { op: 'edit_option', prop: c.status.name, option: doing, name: '在做', color: 'orange' },
+      { op: 'edit_option', prop: c.status.name, option: '等你试', at: 1 },
+    ])).status).toBe(200)
+    expect(await statusOf()).toBe('在做')
+    const groups = (await read(token, c.id)).body.props.find((p) => p.name === c.status.name)!.groups
+    expect(groups).toEqual([['未开始', ['未开始']], ['进行中', ['等你试', '在做']], ['已完成', ['已完成', '不做了']]])
+    const status = (await schemaOf(c.id)).props[0]!
+    expect(status.options.map((o) => [o.name, o.color])).toEqual(expect.arrayContaining([['在做', 'orange'], ['等你试', 'purple']]))
+
+    expect((await editSchema(token, c.id, [{ op: 'edit_option', prop: c.status.name, option: '在做', name: '等你试' }])).body.error).toContain('已经有选项')
+    expect((await editSchema(token, c.id, [{ op: 'edit_option', prop: c.status.name, option: '在做', color: '橙色' }])).body.error).toContain('orange')
+    expect((await editSchema(token, c.id, [{ op: 'delete_option', prop: c.status.name, option: '在做' }])).status).toBe(200)
+    // 状态读不出值时补缺省选项（未开始组的第一个），不会是空白
+    expect(await statusOf()).toBe('未开始')
+  })
+
+  test('改视图：改名、换布局、筛选、分组、显示哪些属性、顺序，读得到现在的设置；删视图至少留一个', async () => {
+    const t = await team()
+    const c = await newCollection(t)
+    const token = mintPageToken(t.member.id, 'fake')
+    // 同一批里刚加的状态属性（没给选项 = 缺省三个）马上被视图引用：演练和真文档得是同一批选项 id
+    expect((await editSchema(token, c.id, [
+      { op: 'add_prop', name: '阶段', type: 'status' },
+      { op: 'add_prop', name: '点数', type: 'number' },
+      { op: 'edit_view', view: '表格', name: '没做完的', where: [{ prop: '阶段', op: '!=', value: '已完成' }], sort: [{ prop: '点数', dir: 'desc' }], shown: ['点数', '阶段'], group_by: '阶段' },
+      { op: 'add_view', name: '看板', layout: 'board', group_by: '阶段' },
+      { op: 'edit_view', view: '看板', at: 1 },
+    ])).status).toBe(200)
+    const views = async () => (await read(token, c.id)).body.views.map((v) => [v.name, v.layout, v.settings])
+    expect(await views()).toEqual([
+      ['看板', '看板', ['按「阶段」分列']],
+      ['没做完的', '表格', ['按「阶段」分组', '筛选 阶段 不是 已完成', '排序 点数 降序', '只显示 点数、阶段']],
+    ])
+    expect((await editSchema(token, c.id, [
+      { op: 'edit_view', view: '没做完的', layout: '画廊', where: [], sort: [], shown: null, card_size: 'l' },
+    ])).status).toBe(200)
+    expect((await views())[1]).toEqual(['没做完的', '画廊', ['封面 page，卡片大']])
+
+    for (const [op, has] of [
+      [{ op: 'edit_view', view: '看板', group_by: null }, '看板要有分列的属性'],
+      [{ op: 'edit_view', view: '看板', layout: 'calendar' }, '合集里还没有，先加一个'],
+      [{ op: 'edit_view', view: '没有的', name: 'x' }, '没有视图「没有的」，有：「看板」、「没做完的」'],
+      [{ op: 'edit_view', view: '看板' }, '至少要改一样'],
+    ] as const) expect((await editSchema(token, c.id, [op])).body.error).toContain(has)
+    expect((await editSchema(token, c.id, [{ op: 'delete_view', view: '看板' }])).status).toBe(200)
+    expect((await editSchema(token, c.id, [{ op: 'delete_view', view: '没做完的' }])).body.error).toContain('至少要留一个')
+  })
+
+  test('双向关联改成别的类型：对方的反向关联一起去掉', async () => {
+    const t = await team()
+    const projects = await newCollection(t, { title: '项目' })
+    const tasks = await newCollection(t, { title: '任务' })
+    const token = mintPageToken(t.member.id, 'fake')
+    await editSchema(token, tasks.id, [{ op: 'add_prop', name: '所属项目', type: 'relation', target: projects.id, two_way: true, reverse_name: '任务' }])
+    expect((await editSchema(token, projects.id, [{ op: 'edit_prop', prop: '任务', type: 'text' }])).body.error).toContain('反向关联')
+    expect((await editSchema(token, tasks.id, [{ op: 'edit_prop', prop: '所属项目', type: 'text' }])).status).toBe(200)
+    expect((await schemaOf(projects.id)).props.some((p) => p.name === '任务')).toBe(false)
+    expect((await schemaOf(tasks.id)).props.find((p) => p.name === '所属项目')!.type).toBe('text')
+  })
+
   test('双向关联（对方合集多一个反向关联）与沿它的汇总；删关联连另一端一起删', async () => {
     const t = await team()
     const projects = await newCollection(t, { title: '项目' })

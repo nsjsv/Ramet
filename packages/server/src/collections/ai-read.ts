@@ -8,14 +8,17 @@ import type { Pool } from 'pg'
 import type * as Y from 'yjs'
 import {
   dateSpan,
+  findProp,
   formatNumber,
   formulaNumberText,
   isReverseRelation,
   newView,
   rollupOutput,
   rowValue,
+  STATUS_GROUPS,
   timeMs,
   TITLE_PROP_ID,
+  toDisplay,
   type CollectionProp,
   type CollectionRefs,
   type CollectionRow,
@@ -31,15 +34,17 @@ import { ensureNumbers, memberRows, memberRowsAmong, readSchema, spaceMembers, t
 import { numbered } from './write-row.js'
 import { shownText, type TextCtx } from './value-text.js'
 import { LAYOUT_NAMES, TYPE_NAMES } from './ai-names.js'
-import { AiQueryError, conditionsOf, conditionText, sortsOf } from './ai-query.js'
+import { conditionsOf, conditionText, sortsOf, sortText, viewByName } from './ai-query.js'
+import { viewSettings } from './ai-view.js'
 import { lookups } from './ai-write.js'
 
 
 /** 一个值最多给这么多字：长文本属性整列铺开会吃掉 agent 的上下文，要细看就读那一行的页面 */
 const VALUE_MAX = 300
 
-export type AiProp = { name: string; type: string; options?: string[]; note?: string }
-export type AiView = { id: string; name: string; layout: string }
+/** groups：状态的选项各属于哪一组 */
+export type AiProp = { name: string; type: string; options?: string[]; groups?: Array<[string, string[]]>; note?: string }
+export type AiView = { id: string; name: string; layout: string; settings: string[] }
 /** 一行：值按属性顺序排好，[属性名, 文字]；空值不列 */
 export type AiRow = { id: string; title: string; values: Array<[string, string]> }
 export type AiCollection = {
@@ -154,28 +159,21 @@ function rowOf(schema: CollectionSchema, row: CollectionRow, refs: CollectionRef
 }
 
 /** 属性的说明：选项列出名字，关联写目标合集，公式写不出值时说原因 */
-function propOf(prop: CollectionProp, refs: CollectionRefs): AiProp {
+function propOf(schema: CollectionSchema, prop: CollectionProp, refs: CollectionRefs): AiProp {
   const out: AiProp = { name: prop.name || TYPE_NAMES[prop.type], type: TYPE_NAMES[prop.type] }
   if (prop.options.length > 0) out.options = prop.options.map((o) => o.name || '（未命名）')
+  if (prop.type === 'status') out.groups = STATUS_GROUPS.map((g) => [g.name, prop.options.filter((o) => o.group === g.id).map((o) => o.name || '（未命名）')])
   if (prop.type === 'relation') {
     const target = refs[prop.id]?.target
     out.note = target ? `${isReverseRelation(prop) ? '被关联自' : '关联到'}合集「${target.title || '无标题'}」 collection:${target.id}` : '关联已失效'
   }
-  if (prop.type === 'formula' && prop.output === null) out.note = '公式写错了，算不出值'
+  if (prop.type === 'formula') out.note = `${toDisplay(prop.cfg.expr ?? '', schema)}${prop.output === null ? '，写错了，算不出值' : ''}`
+  if (prop.type === 'rollup') out.note = `沿「${findProp(schema, prop.cfg.relation ?? '')?.name ?? '已删的关联'}」算 ${prop.cfg.fn ?? '（没选）'}`
   if (prop.type === 'ai' && prop.cfg.prompt) out.note = `AI 按要求填：${clip(prop.cfg.prompt)}`
   return out
 }
 
-const propNameOf = (schema: CollectionSchema, id: string): string => (id === TITLE_PROP_ID ? '名称' : (schema.props.find((p) => p.id === id)?.name ?? id))
-
-const viewOf = (view: CollectionView): AiView => ({ id: view.id, name: view.name || '未命名视图', layout: LAYOUT_NAMES[view.layout] })
-
-/** 视图：按 id 或名字找；没给 = 全部行。找不到 = null */
-function chooseView(schema: CollectionSchema, wanted: string | undefined): CollectionView | 'all' | null {
-  const key = wanted?.trim()
-  if (!key) return 'all'
-  return schema.views.find((v) => v.id === key) ?? schema.views.find((v) => v.name.trim() === key) ?? null
-}
+const viewOf = (schema: CollectionSchema, view: CollectionView): AiView => ({ id: view.id, name: view.name || '未命名视图', layout: LAYOUT_NAMES[view.layout], settings: viewSettings(schema, view) })
 
 /** 本空间成员的名字（人员类）+ 每行自带的关联标题 */
 async function textCtx(pool: Pool, collection: CollectionPage, rows: CollectionRow[]): Promise<TextCtx> {
@@ -193,12 +191,8 @@ export async function readCollectionForAi(
   opts: AiReadOpts,
 ): Promise<AiCollection> {
   const schema = await readSchema(pool, collection.id, getLiveDoc)
-  const chosen = chooseView(schema, opts.view)
-  if (chosen === null) {
-    const names = schema.views.map((v) => `「${v.name || '未命名视图'}」`).join('、')
-    throw new AiQueryError(`合集里没有视图「${opts.view}」${names ? `，有：${names}` : ''}`)
-  }
-  const base = chosen === 'all' ? { id: '', ...newView('', 'table', 0) } : chosen
+  const chosen = opts.view?.trim() ? viewByName(schema, opts.view) : null
+  const base = chosen ?? { id: '', ...newView('', 'table', 0) }
   // 临时条件叠在视图自己的筛选上，给了排序就换掉视图的排序
   const where = await conditionsOf(schema, opts.where, lookups(pool, collection))
   const sorts = sortsOf(schema, opts.sort)
@@ -222,11 +216,11 @@ export async function readCollectionForAi(
   return {
     id: collection.id,
     title: collection.title,
-    props: schema.props.filter(listed).map((p) => propOf(p, refs)),
-    views: schema.views.map(viewOf),
-    view: chosen === 'all' ? null : viewOf(chosen),
+    props: schema.props.filter(listed).map((p) => propOf(schema, p, refs)),
+    views: schema.views.map((v) => viewOf(schema, v)),
+    view: chosen && viewOf(schema, chosen),
     ...(where.length > 0 ? { where: where.map((c) => conditionText(schema, c)) } : {}),
-    ...(sorts.length > 0 ? { sort: sorts.map((x) => `${propNameOf(schema, x.prop)} ${x.dir === 'desc' ? '降序' : '升序'}`) } : {}),
+    ...(sorts.length > 0 ? { sort: sorts.map((x) => sortText(schema, x)) } : {}),
     ...(keyword ? { query: opts.query!.trim() } : {}),
     total: window.total,
     next: window.next,

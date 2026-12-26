@@ -137,6 +137,50 @@ describe('set_props', () => {
   })
 })
 
+describe('一次动多行', () => {
+  test('rows：每行各填各的、各改各的标题；有一行不对就都不改', async () => {
+    const { c, a, b, name, token } = await fixture()
+    expect((await setProps(token, { rows: [{ rowId: a, props: { 点数: 3 } }, { rowId: `page:${b}「乙」`, title: '乙改', props: { [c.status.name]: name(c.done) } }] })).body).toMatchObject({ count: 2 })
+    const values = await valuesOf(token, c.id)
+    expect([values.get(a)!.get('点数'), values.get(b)!.get(c.status.name)]).toEqual(['3', name(c.done)])
+    expect((await pool.query('SELECT title FROM pages WHERE id = $1', [b])).rows[0].title).toBe('乙改')
+
+    const bad = await setProps(token, { rows: [{ rowId: a, props: { 点数: 9 } }, { rowId: b, props: { 点数: '很多' } }] })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toContain(`page:${b}`)
+    expect((await valuesOf(token, c.id)).get(a)!.get('点数')).toBe('3')
+    expect((await setProps(token, { rows: [{ rowId: a, title: 'x' }, { rowId: a, title: 'y' }] })).status).toBe(400)
+  })
+
+  test('add_rows：按给的先后排在末尾，带值和正文；有一行不对就都不建', async () => {
+    const { t, c, a, b, token } = await fixture()
+    const add = (as: string, rows: unknown) => bearer<{ ids: string[]; error?: string }>('POST', '/api/ramet/rows/add', as, { collectionId: `collection:${c.id}`, rows })
+    const made = await add(token, [{ title: '丙', props: { 点数: 1 }, text: '第一条' }, { title: '丁' }])
+    expect(made.status).toBe(200)
+    const read = await bearer<AiCollection>('GET', `/api/ramet/collections/${c.id}`, token)
+    expect(read.body.rows.map((r) => r.id)).toEqual([a, b, ...made.body.ids])
+    expect((await bearer<{ lines: string[] }>('GET', `/api/pages/${made.body.ids[0]}/text`, token)).body.lines.join()).toContain('第一条')
+    const bad = await add(token, [{ title: '戊' }, { title: '己', props: { 点数: '很多' } }])
+    expect(bad.body.error).toContain('第 2 行「己」')
+    expect((await valuesOf(token, c.id)).size).toBe(4)
+    expect((await add(mintPageToken(t.viewer.id, 'fake'), [{ title: 'x' }])).status).toBe(403)
+    expect((await add(mintPageToken(t.outsider.id, 'fake'), [{ title: 'x' }])).status).toBe(404)
+  })
+
+  test('order_rows：按给的先后排到某行后面或最前', async () => {
+    const { t, c, a, b, token } = await fixture()
+    const d = await newRow(t, c.id, '丁')
+    const order = (rowIds: string[], after: string | null) => bearer<{ error?: string }>('POST', '/api/ramet/rows/move', token, { rowIds, after })
+    const ids = async () => (await bearer<AiCollection>('GET', `/api/ramet/collections/${c.id}`, token)).body.rows.map((r) => r.id)
+    expect((await order([d, a], null)).status).toBe(200)
+    expect(await ids()).toEqual([d, a, b])
+    expect((await order([d], a)).status).toBe(200)
+    expect(await ids()).toEqual([a, d, b])
+    expect((await order([a], a)).status).toBe(400)
+    expect(await ids()).toEqual([a, d, b])
+  })
+})
+
 describe('create_page 建在合集下', () => {
   test('建的是一行：带属性值与正文、排在末尾；props 不对不建；父页不是合集时不收 props', async () => {
     const { t, c, a, b, name, token } = await fixture()

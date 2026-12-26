@@ -369,6 +369,23 @@ export async function moveRow(pool: Pool, collectionId: string, rowId: string, a
   })
 }
 
+/** 把几行按给的先后排到 after 后面（null = 最前）。整个集合重编号，调用方让观看者重取窗口。
+ *  after 不是这个集合里别的行（刚被删掉 / 挪走）= false，不动 */
+export async function placeRows(pool: Pool, collectionId: string, rowIds: string[], after: string | null): Promise<boolean> {
+  return withTransaction(pool, async (client) => {
+    await client.query(LOCK_ORDER, [orderKey(collectionId)])
+    const moving = new Set(rowIds)
+    const order = await currentOrder(client, collectionId, '')
+    const live = new Set(order.map((r) => r.id))
+    const rest = order.filter((r) => !moving.has(r.id))
+    const at = after === null ? 0 : rest.findIndex((r) => r.id === after) + 1
+    if (after !== null && at === 0) return false
+    rest.splice(at, 0, ...rowIds.filter((id) => live.has(id)).map((id) => ({ id, position: null })))
+    await renumber(client, rest)
+    return true
+  })
+}
+
 // ---------- 自动编号 ----------
 
 // 同一集合的取号在事务级 advisory 锁下串行（两个人同时建行不撞号）。键与手动顺序的锁不同：

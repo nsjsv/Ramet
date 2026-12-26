@@ -104,6 +104,8 @@ export type GrantCtx = {
   space?: string
   /** 收窄到 space 的同时，还够得着这个人自己的私人区（外部 AI 的连接，mcp-connect）；没有这一项 = 只有公共区 */
   privateOf?: string
+  /** 移入回收站不用逐次批（外部 AI 的连接：授权时已经同意过，它也没有页面可以弹审批） */
+  mayTrash?: true
   /** 只读凭证：改页面 403，/api/ramet/* 的白名单再去掉有副作用的那几个 */
   readOnly?: true
 }
@@ -143,6 +145,7 @@ export function mintPageToken(userId: string, scope: string, ctx: Partial<GrantC
       ...(ctx.profile ? { profile: ctx.profile } : {}),
       ...(ctx.space ? { space: ctx.space } : {}),
       ...(ctx.privateOf ? { privateOf: ctx.privateOf } : {}),
+      ...(ctx.mayTrash ? { mayTrash: true as const } : {}),
       ...(ctx.readOnly ? { readOnly: true as const } : {}),
     },
   })

@@ -1,7 +1,7 @@
-// ---------- 知识中枢：搜索 / 新建 / 移动 / 改名 / 移入回收站 ----------
+// ---------- 知识中枢：搜索 / 新建 / 移动 / 改名 / 移入回收站 / 恢复 ----------
 // 以发起这一轮的用户的身份与权限执行（凭证绑着发起人）：搜索只返回他看得见的页面，新建 / 移动 / 改名要他有写权。
 // 新建、移动、改名不用批（Genet 读到外来事件之后、用户亲自说话之前例外，中心先弹审批）；移入回收站要用户批准
-// （审批弹在当前页的审批条里，没有超时，拒绝则不执行）。
+// （审批弹在当前页的审批条里，没有超时，拒绝则不执行；外部 AI 的连接在授权时已经同意过，不再弹）。
 import { broken, declined, failure, reply } from '../lib.mjs'
 
 const pageRef = (id, title) => `page:${id}「${title || '无标题'}」`
@@ -20,6 +20,7 @@ export const tools = [
         },
         required: ['query'],
       },
+      annotations: { readOnlyHint: true },
     }),
     run: async (args, { call }) => {
       const r = await call('/api/ramet/search', { method: 'POST', body: { query: String(args.query ?? ''), limit: args.limit } })
@@ -114,19 +115,38 @@ export const tools = [
     define: () => ({
       name: 'trash_page',
       description:
-        '把页面（连同它的子页面）移入回收站，可以在回收站恢复。**这是危险操作：会在当前页弹出审批，等用户批准后才执行（没有超时）；用户拒绝则页面不动。** 不要为了整理而随意删除。',
+        '把一个或几个页面（连同子页面）移入回收站，可以恢复（restore_page）。合集里的行、整个合集也用它。' +
+        '在 Ramet 里跑的 agent 用它时，当前页会弹出审批，等用户批准后才执行（没有超时），拒绝则页面不动。不要为了整理而随意删除。',
       inputSchema: {
         type: 'object',
-        properties: { pageId: { type: 'string', description: '要移入回收站的页面 id' } },
-        required: ['pageId'],
+        properties: { pageIds: { type: 'array', items: { type: 'string' }, description: '要移入回收站的页面 / 行 / 合集的 id，一次最多 100 个' } },
+        required: ['pageIds'],
+      },
+      annotations: { destructiveHint: true },
+    }),
+    run: async (args, { call }) => {
+      const r = await call('/api/ramet/pages/trash', { method: 'POST', body: { ids: args.pageIds } })
+      if (r.json?.rejected) return reply('用户拒绝了这次删除，页面没有变化。')
+      if (!r.ok || !r.json?.ok) return failure('移入回收站失败', r)
+      return reply(`已移入回收站（含子页面共 ${r.json.trashed} 个），可以用 restore_page 恢复。`)
+    },
+  },
+  {
+    name: 'restore_page',
+    define: () => ({
+      name: 'restore_page',
+      description: '从回收站恢复页面（连同当时一起移进去的子页面），回到原来的位置。填当时 trash_page 移进去的那几个 id。',
+      inputSchema: {
+        type: 'object',
+        properties: { pageIds: { type: 'array', items: { type: 'string' }, description: '页面 id，一次最多 100 个' } },
+        required: ['pageIds'],
       },
     }),
     run: async (args, { call }) => {
-      const id = String(args.pageId ?? '')
-      const r = await call(`/api/ramet/pages/${encodeURIComponent(id)}/trash`, { method: 'POST', body: {} })
-      if (r.json?.rejected) return reply('用户拒绝了这次删除，页面没有变化。')
-      if (!r.ok || !r.json?.ok) return failure('移入回收站失败', r)
-      return reply(`已把 page:${id} 移入回收站（含 ${r.json.trashed} 个页面，可在回收站恢复）。`)
+      const r = await call('/api/ramet/pages/restore', { method: 'POST', body: { ids: args.pageIds } })
+      if (declined(r)) return declined(r)
+      if (broken(r)) return failure('恢复失败', r)
+      return reply(`已恢复 ${r.json.restored} 个页面。`)
     },
   },
 ]

@@ -16,6 +16,7 @@ import {
   TITLE_PROP,
   type CollectionProp,
   type CollectionSchema,
+  type CollectionView,
   type Condition,
   type FilterOp,
   type Sort,
@@ -68,6 +69,10 @@ const OP_TEXT: Record<FilterOp, string> = {
 
 export class AiQueryError extends Error {}
 
+export function fail(message: string): never {
+  throw new AiQueryError(message)
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** 属性按名字（trim 后全等）或 id 认；「名称」是行的标题 */
@@ -77,6 +82,14 @@ export function propByName(schema: CollectionSchema, raw: unknown): CollectionPr
   const prop = schema.props.find((p) => p.name.trim() === key) ?? findProp(schema, key)
   if (prop) return prop
   throw new AiQueryError(`合集里没有叫「${key}」的属性；有：${listing([TITLE_NAME, ...schema.props.map((p) => p.name || TYPE_NAMES[p.type])])}`)
+}
+
+/** 视图按 id 或名字认 */
+export function viewByName(schema: CollectionSchema, raw: unknown): CollectionView {
+  const key = String(raw ?? '').trim()
+  const view = schema.views.find((v) => v.id === key) ?? schema.views.find((v) => v.name.trim() === key)
+  if (view) return view
+  throw new AiQueryError(`合集里没有视图「${key}」${schema.views.length ? `，有：${listing(schema.views.map((v) => v.name || '未命名视图'))}` : ''}`)
 }
 
 function opOf(prop: CollectionProp, raw: unknown, hasValue: boolean): FilterOp {
@@ -163,4 +176,9 @@ export function conditionText(schema: CollectionSchema, c: Condition): string {
   const option = prop?.options.find((o) => o.id === c.value)?.name
   const group = c.op === 'in_group' ? STATUS_GROUPS.find((g) => g.id === c.value)?.name : undefined
   return `${name} ${OP_TEXT[c.op]} ${option ?? group ?? String(c.value)}`
+}
+
+/** 排序写回人话 */
+export function sortText(schema: CollectionSchema, sort: Sort): string {
+  return `${findProp(schema, sort.prop)?.name ?? sort.prop} ${sort.dir === 'desc' ? '降序' : '升序'}`
 }

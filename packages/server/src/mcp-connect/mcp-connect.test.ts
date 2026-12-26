@@ -72,8 +72,7 @@ describe('授权登录', () => {
     const names = (await client.listTools()).tools.map((x) => x.name)
     expect(names).toEqual(expect.arrayContaining(['read_page', 'edit_page', 'search_pages', 'create_page', 'read_collection', 'set_props', 'create_collection']))
     // 要在页面上点同意的、要写 AI 那台机器硬盘的，都没有
-    expect(names).not.toEqual(expect.arrayContaining(['trash_page']))
-    for (const absent of ['trash_page', 'propose_memory', 'use_skill', 'run_agent', 'dispatch_task']) expect(names).not.toContain(absent)
+    for (const absent of ['propose_memory', 'use_skill', 'run_agent', 'dispatch_task']) expect(names).not.toContain(absent)
 
     const board = idIn(
       await tool(client, 'create_collection', {
@@ -192,6 +191,28 @@ describe('范围', () => {
     const found = await tool(client, 'search_pages', { query: '范围测试' })
     for (const id of [pages.open, pages.mine]) expect(found).toContain(id)
     for (const id of [pages.elsewhere, pages.hers]) expect(found).not.toContain(id)
+  })
+})
+
+describe('移进回收站', () => {
+  test('授权时同意过，不再弹卡：几行一起移、再恢复；范围外的一页混在里面就都不动', async () => {
+    const t = await team()
+    const pages = await placed(t)
+    const client = await connect(await authorized(t.member.cookie, t.spaceId))
+    const live = async (id: string) => (await pool.query('SELECT 1 FROM live_pages WHERE id = $1', [id])).rowCount === 1
+    const child = await postPage(t.owner.cookie, { space_id: t.spaceId, parent_id: pages.open, title: '子页' })
+
+    expect(await tool(client, 'trash_page', { pageIds: [pages.open, pages.hers] })).toContain('page not found')
+    expect(await live(pages.open)).toBe(true)
+    expect(await tool(client, 'trash_page', { pageIds: [`page:${pages.open}`, pages.mine] })).toContain('共 3 个')
+    expect([await live(pages.open), await live(child), await live(pages.mine)]).toEqual([false, false, false])
+    // 跟着上级一起删的不能单独恢复；别人的、别的空间的当不在回收站
+    expect(await tool(client, 'restore_page', { pageIds: [child] })).toContain('恢复失败')
+    expect((await browser('POST', `/api/pages/${pages.hers}/trash`, t.owner.cookie)).status).toBe(200)
+    expect((await browser('POST', `/api/pages/${pages.elsewhere}/trash`, t.member.cookie)).status).toBe(200)
+    for (const id of [pages.hers, pages.elsewhere]) expect(await tool(client, 'restore_page', { pageIds: [id] })).toContain('回收站里没有')
+    expect(await tool(client, 'restore_page', { pageIds: [pages.open, pages.mine] })).toContain('已恢复 3 个')
+    expect([await live(pages.open), await live(child), await live(pages.mine)]).toEqual([true, true, true])
   })
 })
 

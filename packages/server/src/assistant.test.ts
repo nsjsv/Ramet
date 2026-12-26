@@ -267,7 +267,7 @@ describe('Genet 的一轮', () => {
   it('移入回收站先在 Genet 页上弹审批（agentId = Genet），批了才执行', async () => {
     const h = await home()
     const notes = await notesPage(h.cookie, '要删的')
-    script(callTool('toolu_t', 'trash_page', { pageId: notes }), say((req) => (lastResult(req).includes('移入回收站') ? '删好了' : `没删：${lastResult(req)}`)))
+    script(callTool('toolu_t', 'trash_page', { pageIds: [notes] }), say((req) => (lastResult(req).includes('移入回收站') ? '删好了' : `没删：${lastResult(req)}`)))
     userMessage(h.doc.document, '把读书笔记删了', { agent: ASSISTANT_ID })
     expect(await continuePage(h.pageId, h.cookie, { agent: ASSISTANT_ID })).toBe(202)
     const perm = await waitPermission(h.sse)

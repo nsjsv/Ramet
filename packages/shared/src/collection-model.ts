@@ -474,6 +474,16 @@ function byPos<T extends { id: string; pos: number }>(a: T, b: T): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
+/** 把一项排到「其余各项排好序后的第 index 个」：取前后两项 pos 的中点（两端各外扩 1） */
+export function posAt(sorted: readonly number[], index: number): number {
+  const i = Math.max(0, Math.min(index, sorted.length))
+  const lo = sorted[i - 1]
+  const hi = sorted[i]
+  if (lo === undefined) return hi === undefined ? 0 : hi - 1
+  if (hi === undefined) return lo + 1
+  return lo + (hi - lo) / 2
+}
+
 type RandomSource = { getRandomValues<T extends Uint8Array>(array: T): T }
 
 /** 新的属性 / 选项 / 视图 id：6 位 base36（Yjs 键和 JSONB 键都省空间）。

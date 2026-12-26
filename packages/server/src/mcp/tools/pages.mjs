@@ -68,6 +68,7 @@ export const tools = [
         },
         required: ['pageId'],
       },
+      annotations: { readOnlyHint: true },
     }),
     run: readPage,
   },

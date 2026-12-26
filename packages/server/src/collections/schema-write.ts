@@ -81,6 +81,28 @@ export function addOptionsIn(doc: Y.Doc, propId: string, options: Record<string,
   for (const [id, option] of Object.entries(options)) map.set(id, { ...option, pos: pos++ })
 }
 
+/** 改类型只改 type：各行的值不动，按新类型重新解读；原有的选项留着，改回去还在（同界面）。
+ *  statusOptions = 换成状态、而它一个选项都没有时补上的那几个 */
+export function setPropTypeIn(doc: Y.Doc, id: string, type: PropType, statusOptions: Record<string, OptionJson>): void {
+  const prop = propMap(doc, id)
+  if (!prop) return
+  prop.set('type', type)
+  if (type === 'status' && ensureMap(prop, 'options').size === 0) addOptionsIn(doc, id, statusOptions)
+}
+
+/** 改一个选项：选项是普通值，读出现值、合上改动再整份写回 */
+export function patchOptionIn(doc: Y.Doc, propId: string, optionId: string, patch: Partial<OptionJson>): void {
+  const options = propMap(doc, propId)?.get('options')
+  const current = options instanceof Y.Map ? options.get(optionId) : undefined
+  if (options instanceof Y.Map && isRecord(current)) options.set(optionId, { ...current, ...patch })
+}
+
+/** 删一个选项：各行存着它的值读成空，不去改行文档 */
+export function deleteOptionIn(doc: Y.Doc, propId: string, optionId: string): void {
+  const options = propMap(doc, propId)?.get('options')
+  if (options instanceof Y.Map) options.delete(optionId)
+}
+
 /** 改一个属性的配置：cfg 是普通值，按字段合并后整份写回（改类型前那个类型的配置留着）；drop 里的字段去掉 */
 export function patchCfg(doc: Y.Doc, id: string, patch: Record<string, unknown>, drop: string[] = []): void {
   const prop = propMap(doc, id)
@@ -93,7 +115,7 @@ export function patchCfg(doc: Y.Doc, id: string, patch: Record<string, unknown>,
 
 /** 加一个视图，排在最后（json.pos 不看；widths 是 Y.Map，其余是普通值） */
 export function addViewIn(doc: Y.Doc, id: string, json: ViewJson): void {
-  const views = ensureMap(doc.getMap<unknown>('collection'), 'views')
+  const views = viewsMap(doc)
   const pos = nextPos(views.values())
   const view = new Y.Map<unknown>()
   views.set(id, view)
@@ -102,6 +124,16 @@ export function addViewIn(doc: Y.Doc, id: string, json: ViewJson): void {
   view.set('pos', pos)
   const widthMap = ensureMap(view, 'widths')
   for (const [propId, width] of Object.entries(widths)) widthMap.set(propId, width)
+}
+
+export function viewsMap(doc: Y.Doc): Y.Map<unknown> {
+  return ensureMap(doc.getMap<unknown>('collection'), 'views')
+}
+
+/** 改一个视图的几项设置（列宽是各人拖出来的，不在这里改） */
+export function patchViewIn(doc: Y.Doc, id: string, patch: Partial<Omit<ViewJson, 'widths'>>): void {
+  const view = viewsMap(doc).get(id)
+  if (view instanceof Y.Map) for (const [key, value] of Object.entries(patch)) view.set(key, value)
 }
 
 export type RelationSide = { collection: { id: string; title: string }; schema: CollectionSchema }

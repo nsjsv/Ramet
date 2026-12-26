@@ -1,6 +1,6 @@
 /* ---------- Ramet MCP 工具的中心端点（AI 回打中心，凭证走 Authorization: Bearer） ----------
  * 知识中枢（搜索 / 新建 / 移动 / 改名 / 移入回收站）、AI 互调（run_agent）与 skill 都在这里，按发起这一轮的用户
- * 的身份与权限执行：权限判定只用页面写入共用的闸门（pageRole / writable / parentOk / validParent / trashPageSubtree），
+ * 的身份与权限执行：权限判定只用页面写入共用的闸门（pageRole / writable / parentOk / validParent），
  * 不为 AI 另写一套。凭证绑着「哪一页上的哪个 agent」（page-read.ts 的 GrantCtx）：新建页默认放当前页下、
  * 审批弹在当前页、叫别的 agent 留痕在当前页的运行里，都靠它，AI 自己不传 pageId，冒充不了别的会话。
  * 必须挂在 files/search/pages 这些 `use('*', requireAuth)` 的子应用之前（同 pageReadRoutes）。
@@ -13,7 +13,7 @@
  * 派出去的任务做完由中心回报给 Genet（agents/task-watch.ts）；wait_task 是 Genet 必须拿到结果才能往下走时的同步等待。
  * Genet 的定时器（set_timer 等）在 timer-tools.ts、盯页面（watch_page 等）在 watch-tools.ts，注册在这个 app 上，闸门同派活。
  * Genet 读到外来事件（别人的评论、外部请求）之后、主人亲自说话之前，有副作用的端点（建 / 移 / 改名 / 删页、派活、定时器增删改）
- * 先在 Genet 页弹审批（ramet-consent.ts 的 guard；删页合进它原有的那张卡）。mark_handled（「不用处理」）在 mark-handled.ts；
+ * 先在 Genet 页弹审批（ramet-consent.ts 的 guard；删页合进它原有的那张卡，trash-tools.ts）。mark_handled（「不用处理」）在 mark-handled.ts；
  * reply_comment（以主人的名义回复评论，每次都先给主人看原文）在 comment-reply.ts。
  * 空间 AI（agents/space-ai.ts）的凭证收窄到一个空间：闸门只放行白名单里的端点，页面类端点再逐个判「这一页在不在这个空间」，
  * 不在的与不存在同一个 404；它弹的审批只给叫它的人批（only）。 */
@@ -48,7 +48,6 @@ import {
   pageRole,
   parentOk,
   roleInSpace,
-  trashPageSubtree,
   validParent,
   writable,
   type PageRow,
@@ -61,10 +60,11 @@ import { GUEST_AI_READONLY, isGuestOf } from '../agents/guest-gate.js'
 import { timerToolRoutes, type TimerClock } from './timer-tools.js'
 import { watchToolRoutes } from './watch-tools.js'
 import type { AgentNameHost } from '../agents/agent-names.js'
-import { heartbeatJson, consentTitle, type Consent, type Outcome } from './ramet-consent.js'
+import { heartbeatJson, type Consent, type Outcome } from './ramet-consent.js'
 import { markHandled } from './mark-handled.js'
 import { commentReplyRoutes } from './comment-reply.js'
-import { collectionToolRoutes, rowCreator } from './collection-tools.js'
+import { collectionToolRoutes, rowsCreator } from './collection-tools.js'
+import { trashToolRoutes } from './trash-tools.js'
 import { adoptIntoCollection, intoCollectionError } from '../collections/adopt.js'
 import type { Projector } from '../collections/projector.js'
 import type { GenetCalls } from '../comments/genet-call.js'
@@ -102,7 +102,7 @@ export type ToolHost = {
 }
 
 /** 读页面 / 读图片 / 改页面三个基础工具 + 读写合集 + 知识中枢；run_agent 与 use_skill 按凭证 / 空间再加（见 GET /api/ramet/tools） */
-const BASE_TOOLS = ['read_page', 'read_image', 'edit_page', 'read_collection', 'set_props', 'create_collection', 'edit_collection', 'search_pages', 'create_page', 'move_page', 'rename_page', 'trash_page']
+const BASE_TOOLS = ['read_page', 'read_image', 'edit_page', 'read_collection', 'set_props', 'create_collection', 'edit_collection', 'search_pages', 'create_page', 'move_page', 'rename_page', 'add_rows', 'order_rows', 'trash_page', 'restore_page']
 
 type Granted = { user: { id: string; role: 'admin' | 'user' }; ctx: GrantCtx }
 
@@ -144,7 +144,7 @@ export function rametToolRoutes(
     /** create_page 建了一页（父页是合集时就是新增了一行，交给自动化；不等它） */
     created?: (parentId: string | null, pageIds: readonly string[], userId: string) => void
     /** 合集行的副本落库（set_props、在合集里建行；collections/projector.ts）；不给 = 这两条写路径 503 */
-    projector?: Pick<Projector, 'flushRow'>
+    projector?: Pick<Projector, 'flushRow' | 'reset'>
   } = {},
 ) {
   const app = new Hono()
@@ -192,9 +192,6 @@ export function rametToolRoutes(
     return scope !== undefined && !(await pageInScope(pool, pageId, scope))
   }
 
-  /** 要等人批准的工具弹的卡：空间 AI 的只给叫它的人批（别的成员看得到这一页，但这是他叫的、按他的权限执行） */
-  const onlyInvoker = (g: Granted): { only?: string } => (g.ctx.space ? { only: g.user.id } : {})
-
   /** 新建的页 / 合集放在哪：给了父页（可带 page: / collection: 记号）要存在、可写、在凭证的空间里；缺省 = 当前页下；
    *  没绑页面 = 空间顶层（收窄过的凭证是它那个空间，其余是发起人的个人空间）。
    *  kind = 父页的种类（父页是合集时 create_page 建的是一行）；privateOwner = 顶层落点的区，有父页时跟父页 */
@@ -232,6 +229,7 @@ export function rametToolRoutes(
     ...(extra.write ? { write: extra.write } : {}),
     ...(extra.projector ? { projector: extra.projector } : {}),
     ...(notify ? { notify } : {}),
+    ...(extra.created ? { created: extra.created } : {}),
     granted: async (c: Context) => {
       const g = await granted(pool, c)
       if (!g) return null
@@ -248,7 +246,7 @@ export function rametToolRoutes(
       }
     },
   }
-  const createRow = rowCreator(collectionTools)
+  const createRows = rowsCreator(collectionTools)
 
   /** 在 parentId 下（没有 = 空间顶层，privateOwner 定区）建一页：标题 + markdown 正文（page-create.ts） */
   async function insertPage(
@@ -383,13 +381,11 @@ export function rametToolRoutes(
     const { parentId } = place
     // 父页是合集：建的是一行，走与界面建行同一条路（带属性值、排在末尾、取号）
     if (parentId && place.kind === 'collection') {
-      const row = await createRow(g.user, scopeOf(g.ctx), parentId, body.props)
-      if ('error' in row) return c.json({ error: row.error }, row.status)
-      return guard(c, g, `在合集「${row.collection.title || '无标题'}」里新建一行「${title}」`, async () => {
-        const id = await row.create(title, text)
+      const made = await createRows(g.user, scopeOf(g.ctx), parentId, [{ title, text, props: body.props }])
+      if ('error' in made) return c.json({ error: made.error }, made.status)
+      return guard(c, g, `在合集「${made.collection.title || '无标题'}」里新建一行「${title}」`, async () => {
+        const [id] = await made.create()
         if (!id) return { status: 404, body: { error: 'parent not found' } }
-        extra.created?.(parentId, [id], g.user.id)
-        notify?.()
         return { status: 200, body: { id, title, parentId } }
       })
     }
@@ -443,29 +439,14 @@ export function rametToolRoutes(
     })
   })
 
-  // 移入回收站：危险操作，等用户在当前页的审批条里批准（无超时），拒绝则不执行
-  app.post('/api/ramet/pages/:id/trash', async (c) => {
-    const g = await granted(pool, c)
-    if (!g) return c.json({ error: 'unauthorized' }, 401)
-    const id = c.req.param('id')
-    const found = await writablePage(g.user, id, scopeOf(g.ctx))
-    if (!('page' in found)) return c.json({ error: found.error }, found.status)
-    const pageId = g.ctx.pageId
-    // 没有绑页面 = 没有地方弹审批：不能静默放行
-    if (!pageId) return c.json({ error: '这个会话没有绑定页面，没法弹出审批，不能删除' }, 403)
-    const label = `page:${id}「${found.page.title || '无标题'}」`
-    // 读到过外来事件的 Genet：起因写进这同一张卡，不另弹一张
-    const what = `把页面「${found.page.title || '无标题'}」移入回收站`
-    const cause = extra.consent ? await extra.consent.cause(g) : null
-    return heartbeatJson(c, async () => {
-      const { allowed } = await host().approvals.decide(
-        { pageId, agentId: g.ctx.agentId },
-        { title: cause ? consentTitle(cause, what) : what, toolCall: { kind: 'delete', title: '移入回收站', rawInput: { page: label } }, ...onlyInvoker(g) },
-        c.req.raw.signal,
-      )
-      if (!allowed) return { rejected: true }
-      return { ok: true, trashed: (await trashPageSubtree(pool, [id], notify)).length }
-    })
+  trashToolRoutes(app, {
+    pool,
+    granted: (c) => granted(pool, c),
+    writablePage,
+    guard,
+    approvals: () => host().approvals,
+    cause: async (g) => (extra.consent ? extra.consent.cause(g) : null),
+    ...(notify ? { notify } : {}),
   })
 
   // 带队·组长提交计划（计划轮的 submit_plan）：凭证必须带 plan 阶段的 team 上下文，且那一轮还在飞。落成草稿，用户在计划卡上确认后才开工。

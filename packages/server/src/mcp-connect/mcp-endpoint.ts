@@ -43,7 +43,7 @@ export function mcpEndpoint(pool: Pool, route: (path: string, init: RequestInit)
     if (body === null) return c.json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }, 400)
 
     const scope: SpaceScope = { space: connection.spaceId, privateOf: connection.userId }
-    const token = mintPageToken(connection.userId, 'mcp', { space: connection.spaceId, privateOf: connection.userId })
+    const token = mintPageToken(connection.userId, 'mcp', { space: connection.spaceId, privateOf: connection.userId, mayTrash: true })
     const server = rametServer({
       call: callVia((path, init) => route(path, { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } })),
       without: NEEDS_AI_DISK,

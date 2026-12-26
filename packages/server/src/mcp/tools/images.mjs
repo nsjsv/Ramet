@@ -23,6 +23,7 @@ export const tools = [
         properties: { fileId: { type: 'string', description: '图片的文件 id（正文里 image: 后面的 uuid）' } },
         required: ['fileId'],
       },
+      annotations: { readOnlyHint: true },
     }),
     run: (args, api) => readImage({ fileId: String(args.fileId ?? '') }, api),
   },
