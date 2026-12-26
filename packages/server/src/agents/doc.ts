@@ -444,24 +444,45 @@ export class ReplyWriter {
   /** 块 id：新建时在这里生成；认领时是文档里那一块已有的 id（前端 ensureBlockIds 不会改它） */
   readonly id: string
   private reply: Y.XmlElement
+  /** 新插的占位块：agent 看到哪里（它看过的最后一块之后）。绑上已有节点的没有 */
+  private viewEnd: Y.RelativePosition | null = null
 
   /** agentId = 产出这个 AI 块的 agent catalog id：写进节点属性做归属，前端按它渲染 icon/名字。
    *  stats = `o:run`:回复的生命周期状态在块自己身上(没收尾就断了的块,前端据此显示「已中断」)
-   *  existing 只给 bind 用：绑上已有节点，不再往文档末尾插第二块。 */
-  constructor(private doc: Y.Doc, agentId: string, existing?: Y.XmlElement) {
-    if (existing) {
-      this.reply = existing
-      const id = existing.getAttribute('id')
+   *  at = 已有节点（只给 bind 用，不再插第二块），或 agent 看到哪里：占位块紧跟在看过的内容后面。读完页面到插占位块之间
+   *  还会有消息进来，一律插在页尾的话，那几条就排到了回复前面，等于已经答过，谁也不会再看。 */
+  constructor(private doc: Y.Doc, agentId: string, at: Y.XmlElement | Y.RelativePosition) {
+    if (at instanceof Y.XmlElement) {
+      this.reply = at
+      const id = at.getAttribute('id')
       this.id = typeof id === 'string' && id ? id : agentId
       return
     }
+    this.viewEnd = at
     this.id = randomUUID()
     this.reply = new Y.XmlElement('agent_reply')
     this.reply.setAttribute('id', this.id)
     this.reply.setAttribute('agent', agentId)
     this.reply.setAttribute('stats', encodeStats({ o: 'run' }))
     this.reply.insert(0, [new Y.XmlElement('paragraph')])
-    doc.getXmlFragment('prosemirror').insert(fragmentLength(doc), [this.reply])
+    doc.getXmlFragment('prosemirror').insert(indexOf(doc, at), [this.reply])
+  }
+
+  /** 插占位块的同时别处也在页尾加了消息：两边都没看见对方，合并出来谁先谁后不一定。排到回复前面的那几条 agent 没看过，
+   *  挪到回复后面，它们才算「还没回复」。别人看着占位块、特意写在它上面的不动（那样写的块记着右边是它） */
+  private moveMissed(): void {
+    if (!this.viewEnd) return
+    const fragment = this.doc.getXmlFragment('prosemirror')
+    const blocks = fragment.toArray()
+    const replyAt = blocks.indexOf(this.reply)
+    const replyId = this.reply._item?.id
+    const missed = blocks
+      .slice(indexOf(this.doc, this.viewEnd), replyAt)
+      .filter((b): b is Y.XmlElement => b instanceof Y.XmlElement && b.nodeName === 'user_message')
+      .filter((b) => !(replyId && b._item?.rightOrigin && Y.compareIDs(b._item.rightOrigin, replyId)))
+    if (missed.length === 0) return
+    fragment.insert(replyAt + 1, missed.map((b) => b.clone()))
+    for (const b of missed.reverse()) fragment.delete(blocks.indexOf(b), 1)
   }
 
   /** 跨重启认领：finalize 必须写回原来那块 agent_reply。节点没了返回 null，调用方删绑定、不许再插一块。 */
@@ -479,6 +500,7 @@ export class ReplyWriter {
     const encodedPlan = encodePlan(plan)
     const encodedTeam = encodeTeam(team)
     this.doc.transact(() => {
+      this.moveMissed()
       this.reply.delete(0, this.reply.length)
       if (blocks.length > 0) materialize(this.reply, blocks)
       else this.reply.insert(0, [new Y.XmlElement('paragraph')])
@@ -517,6 +539,9 @@ export class ReplyWriter {
   }
 }
 
-function fragmentLength(doc: Y.Doc): number {
-  return doc.getXmlFragment('prosemirror').length
+/** 相对位置在正文顶层是第几块（位置记在别的副本上也认得） */
+function indexOf(doc: Y.Doc, at: Y.RelativePosition): number {
+  const found = Y.createAbsolutePositionFromRelativePosition(at, doc)
+  if (!found) throw new Error('正文里找不到 agent 看到的位置')
+  return found.index
 }

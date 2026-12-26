@@ -13,6 +13,7 @@
 //     不复用旧的、不写会话记录，组长的提示词末尾拼带队说明（team.ts 文件头有完整口径）；没有带队时下面的路径逐字节不变
 //   - Genet：每一轮在最前面带跨空间上下文（genet-context.ts：空间清单、个人记忆、眼前的空间的约定，带过没变的不再带），
 //     全文重放不拼页面所在空间的公共记忆（Genet 页放在哪个空间不代表它在那里干活）；别的 agent 不走这条
+import * as Y from 'yjs'
 import { extractTitle, insertSnapshot, loadDocFromDb } from '../collab.js'
 import { NO_NAMES, deltaPrompt, resolveNames } from './catch-up.js'
 import { toolOf } from '@ramet/shared/reply-stats'
@@ -33,7 +34,7 @@ import { toolProfileOf } from './tool-profile.js'
 import { bindRun, errText, readySession, sendPrompt, settleRun, useSession, withImages } from './turn-steps.js'
 import type { TurnUsage } from './types.js'
 
-/** 占位回复块。追加是往页尾插一块新的；重新生成是绑回目标块原地复位（块 id 不变，引用、收藏跟着新回答走）。
+/** 占位回复块。追加是紧跟在 agent 看过的内容后面插一块新的（at = Y.RelativePosition）；重新生成是绑回目标块原地复位（块 id 不变，引用、收藏跟着新回答走）。
  *  复位是破坏性的，所以先存一张快照（actor = 发起人），保证旧回答在历史里，不依赖 5 分钟去重窗口或
  *  agent 写入的时机。快照失败则整轮失败，旧回答原样留着。续跑（keep）同样绑回目标块，但只把它改回运行中，正文留着 */
 export async function openReply(
@@ -42,7 +43,7 @@ export async function openReply(
   agent: ResolvedAgent,
   user: { id: string },
   cookieHeader: string | null,
-  redo: string | undefined,
+  at: Y.RelativePosition | { redo: string },
   keep = false,
 ): Promise<{ bot: Bot; writer: ReplyWriter; revoke?: () => Promise<void> }> {
   // 没有浏览器 cookie（排队派发）：以发起人的身份临时签一张只给这次写入用的会话，收尾时删掉（同认领期的做法）
@@ -52,9 +53,9 @@ export async function openReply(
       : null
   const bot = asUser ?? (await openBotDoc({ pageId, wsPort: host.wsPort, botSecret: host.botSecret, cookieHeader: cookieHeader ?? '', agentId: agent.id }))
   const revoke = asUser?.revoke
-  if (!redo) return { bot, writer: new ReplyWriter(bot.doc, agent.id), ...(revoke ? { revoke } : {}) }
+  if (!('redo' in at)) return { bot, writer: new ReplyWriter(bot.doc, agent.id, at), ...(revoke ? { revoke } : {}) }
   try {
-    const writer = ReplyWriter.bind(bot.doc, redo)
+    const writer = ReplyWriter.bind(bot.doc, at.redo)
     if (!writer) throw new ReplyNotFoundError()
     if (!(await insertSnapshot(host.pool, pageId, extractTitle(bot.doc), 'manual', bot.doc, user.id))) {
       throw new Error('页面不存在')
@@ -107,6 +108,8 @@ export async function runTurn(
     viewEnd = target.index
   }
   const docText = serializeDoc(fragment, viewEnd, env)
+  // 占位块落在哪和 agent 看到哪是同一件事，在同一刻记下
+  const place = redo ? { redo } : Y.createRelativePositionFromTypeIndex(fragment, viewEnd, -1)
   // 全文重放：空间公共记忆在前、文档在后（记忆只在新建会话时带，老会话不因记忆变化重置）
   const replayText = withMemory(env.memory, docText)
   // 带队的计划轮:最后一条用户消息以 `/带队` 开头(重新生成也一样,视图里最后一条就是它)。执行轮由 continue 带 team 标出。
@@ -129,7 +132,7 @@ export async function runTurn(
   const firstReply = !redo && !lockedTool(fragment)
   // 机器人客户端:连自身 ws。回复块先落一个占位,运行中的正文不进文档(归 RunRecord,经 SSE
   // 推给前端实时渲染),收尾时一次写入。占位一建好就发快照:前端据 replyId 立刻挂上状态条
-  const { bot, writer, revoke } = await openReply(host, pageId, agent, user, cookieHeader, redo)
+  const { bot, writer, revoke } = await openReply(host, pageId, agent, user, cookieHeader, place)
   const record = openRecord(run, writer.id, (ev) => host.broadcast(pageId, ev))
   run.record = record
   host.broadcast(pageId, record.snapshot(agent.id))

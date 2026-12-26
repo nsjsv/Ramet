@@ -98,7 +98,7 @@ export async function runResume(
 
   // 计时接着中断前的用时走；必须在建 RunRecord 与写远端绑定行之前定下（认领回来的回合按绑定行的 started_at 接）
   run.startedAt = Date.now() - (base?.record.ms ?? 0)
-  const { bot, writer, revoke } = await openReply(host, pageId, agent, user, cookieHeader, replyId, true)
+  const { bot, writer, revoke } = await openReply(host, pageId, agent, user, cookieHeader, { redo: replyId }, true)
   const record = openRecord(run, writer.id, (ev) => host.broadcast(pageId, ev), base?.record)
   run.record = record
   // 建好先发一次快照：前端立刻看到中断前的步骤

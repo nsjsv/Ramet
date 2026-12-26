@@ -151,7 +151,7 @@ test('页面提及的链接形态：别的写法照旧是链接', () => {
 
 test('agent 回复收尾：任务链接在 Yjs 里是 page_mention 元素（不是带 link 的文字）', () => {
   const doc = new Y.Doc()
-  const writer = new ReplyWriter(doc, 'ramet:assistant')
+  const writer = new ReplyWriter(doc, 'ramet:assistant', Y.createRelativePositionFromTypeIndex(doc.getXmlFragment('prosemirror'), 0, -1))
   writer.finalize(`派好了：[@修 bug](page:${PAGE})`, encodeStats({ o: 'end' }), null)
   const reply = doc.getXmlFragment('prosemirror').get(0) as Y.XmlElement
   const para = reply.get(0) as Y.XmlElement

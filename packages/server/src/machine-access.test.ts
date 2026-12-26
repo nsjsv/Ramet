@@ -575,7 +575,7 @@ test('server 重启后认领在飞回合：发起人的授权已收回 / 过期 
     ...c,
     runId: `run-${c.role}`,
     sessionId: `S-${i}`,
-    replyId: new ReplyWriter(placeholder.document, w.claude).id,
+    replyId: new ReplyWriter(placeholder.document, w.claude, Y.createRelativePositionFromTypeIndex(placeholder.document.getXmlFragment('prosemirror'), i, -1)).id,
   }))
   await waitFor(async () => (await serverReplies(w.pageId, w.cookie.mowner)).length === runs.length)
   for (const r of runs) {
