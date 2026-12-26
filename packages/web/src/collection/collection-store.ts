@@ -39,6 +39,7 @@ import { createEchoes, ECHO_TTL } from './collection-echoes'
 import { depsChanged, depsSnapshot } from './collection-deps'
 import { hasReverse, normalizeRelation, splitWrite, withValues, type SplitWrite } from './relation-write'
 import { createRowWatch, type RowState } from './row-watch'
+import { writeOrder } from './write-order'
 import {
   coldWins,
   computedSig,
@@ -206,6 +207,7 @@ function createCore(
   const localTitles = new Map<string, { title: string; until: number | null }>()
   /** 乐观改过、服务端还没回声的值（collection-echoes.ts） */
   const echoes = createEchoes()
+  const inOrder = writeOrder()
   let refs = 0
   let dead = false
   let synced = false
@@ -460,7 +462,7 @@ function createCore(
     optimistic(rowId, split.stored, undefined, split.shown)
     if (!(await created(rowId))) return false
     try {
-      await transport.patchRow(cid, rowId, { set: split.wire })
+      await inOrder([rowId], () => transport.patchRow(cid, rowId, { set: split.wire }))
       return true
     } catch (err) {
       echoes.drop(rowId)
@@ -488,7 +490,7 @@ function createCore(
       return false
     }
     try {
-      await transport.patchRow(cid, rowId, { title: next })
+      await inOrder([rowId], () => transport.patchRow(cid, rowId, { title: next }))
       settle(true)
       return true
     } catch (err) {
@@ -514,7 +516,7 @@ function createCore(
     if (values || at !== null) optimistic(rowId, values, at ?? undefined)
     if (!(await created(rowId))) return false
     try {
-      await transport.patchRow(cid, rowId, { ...(values ? { set: values } : {}), after, before })
+      await inOrder([rowId], () => transport.patchRow(cid, rowId, { ...(values ? { set: values } : {}), after, before }))
       return true
     } catch (err) {
       if (values) echoes.drop(rowId)
@@ -624,7 +626,7 @@ function createCore(
     const live = await settled(ids)
     if (live.length === 0) return true
     try {
-      await transport.trashRows(cid, live)
+      await inOrder(live, () => transport.trashRows(cid, live))
       return true
     } catch (err) {
       fail(err)
@@ -642,7 +644,7 @@ function createCore(
     if (ups.length > 0) local(ups)
     const live = await settled(ids)
     try {
-      for (const part of chunks(live, BULK_SET_MAX)) await transport.setRows(cid, part, values)
+      for (const part of chunks(live, BULK_SET_MAX)) await inOrder(part, () => transport.setRows(cid, part, values))
       return true
     } catch (err) {
       for (const id of ids) echoes.drop(id)
@@ -655,7 +657,7 @@ function createCore(
   async function duplicateRows(ids: string[]): Promise<boolean> {
     const live = await settled(ids)
     try {
-      for (const part of chunks(live, BULK_DUPLICATE_MAX)) await transport.duplicateRows(cid, part)
+      for (const part of chunks(live, BULK_DUPLICATE_MAX)) await inOrder(part, () => transport.duplicateRows(cid, part))
       return true
     } catch (err) {
       fail(err)
@@ -672,7 +674,7 @@ function createCore(
     const live = await settled(ids)
     if (live.length === 0) return true
     try {
-      for (const part of chunks(live, BULK_MOVE_MAX)) await transport.moveRows(cid, part, to)
+      for (const part of chunks(live, BULK_MOVE_MAX)) await inOrder(part, () => transport.moveRows(cid, part, to))
       return true
     } catch (err) {
       fail(err)
