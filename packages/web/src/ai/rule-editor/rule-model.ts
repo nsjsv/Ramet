@@ -56,7 +56,9 @@ export function dormantFix(dormant: RuleDormant | null | undefined): 'settings' 
 
 // ---------- 时间表 ----------
 
-export const EVERY_MIN = 60
+export const EVERY_MIN = 1
+/** 切到「每隔」时的缺省间隔 */
+export const EVERY_DEFAULT = 60
 export const EVERY_MAX = 10080
 
 export type ScheduleKind = Schedule['kind']
@@ -81,7 +83,7 @@ function localStamp(d: Date): string {
 /** 新规则的缺省：每天 09:00；切到「一次」时是明天 09:00，「每周」是工作日，「每隔」是 60 分钟 */
 export function defaultScheduleDraft(now: Date): ScheduleDraft {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0)
-  return { kind: 'daily', at: localStamp(tomorrow), time: '09:00', days: [1, 2, 3, 4, 5], minutes: EVERY_MIN }
+  return { kind: 'daily', at: localStamp(tomorrow), time: '09:00', days: [1, 2, 3, 4, 5], minutes: EVERY_DEFAULT }
 }
 
 /** 已有规则的时间表 → 草稿（认不出的形状回落缺省） */

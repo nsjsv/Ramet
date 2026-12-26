@@ -466,34 +466,19 @@ describe('失败、上限与闸门', () => {
     close(h)
   })
 
-  it('上限：间隔不到 60 分钟、第 21 个启用中的被拒；24 小时内第 51 次触发跳过并记原因（跳过不进收件箱）', async () => {
+  it('不限个数：间隔最短 1 分钟（0 被拒）；启用中的定时器超过 20 个照建，暂停再恢复照常', async () => {
     const h = await home()
-    const t0 = Date.now()
-    triggerClock.at = t0
-    const short = await req('POST', '/api/ramet/timers', { token: h.token }, { name: 'x', instruction: 'x', schedule: { kind: 'every', minutes: 30 } })
-    expect(short.status).toBe(400)
-    expect(((await short.json()) as { error: string }).error).toContain('最短 60')
+    triggerClock.at = Date.now()
+    const zero = await req('POST', '/api/ramet/timers', { token: h.token }, { name: 'x', instruction: 'x', schedule: { kind: 'every', minutes: 0 } })
+    expect(zero.status).toBe(400)
+    expect(((await zero.json()) as { error: string }).error).toContain('最短 1')
+    const fast = await setTimer(h, { name: 'fast', instruction: 'x', schedule: { kind: 'every', minutes: 1 } })
+    expect(fast.scheduleText).toBe('每 1 分钟')
     const made: TimerView[] = []
-    for (let i = 0; i < 20; i++) made.push(await setTimer(h, { name: `t${i}`, instruction: 'x', schedule: { kind: 'every', minutes: 60 } }))
-    const over = await req('POST', '/api/ramet/timers', { token: h.token }, { name: 'x', instruction: 'x', schedule: { kind: 'daily', time: '09:00' } })
-    expect(over.status).toBe(400)
-    expect(((await over.json()) as { error: string }).error).toContain('最多 20 个')
-    // 暂停一个就能再建；再恢复它又超了
+    for (let i = 0; i < 21; i++) made.push(await setTimer(h, { name: `t${i}`, instruction: 'x', schedule: { kind: 'every', minutes: 60 } }))
     expect((await patchTimer(h, made[0]!.id, { enabled: false })).status).toBe(200)
-    await setTimer(h, { name: 'extra', instruction: 'x', schedule: { kind: 'every', minutes: 60 } })
-    expect((await patchTimer(h, made[0]!.id, { enabled: true })).status).toBe(400)
-
-    await pool.query(
-      `INSERT INTO trigger_events (id, trigger_id, owner_id, dedup_key, scheduled_at, created_at, status)
-       SELECT 'old-' || n, $1, $2, 'old:' || n, $3, $3, 'delivered' FROM generate_series(1, 50) n`,
-      [made[1]!.id, h.userId, new Date(t0 - HOUR)],
-    )
-    await tickAt(t0 + HOUR + 1000)
-    const fresh = (await pool.query<{ status: string; reason: string }>("SELECT status, reason FROM trigger_events WHERE id NOT LIKE 'old-%'")).rows
-    expect(fresh).toHaveLength(20)
-    expect(fresh.every((e) => e.status === 'skipped' && e.reason.includes('24 小时内已经触发了 50 次'))).toBe(true)
-    expect(notices(h.doc)).toEqual([])
-    expect(await inbox(h.cookie)).toEqual([])
+    expect((await patchTimer(h, made[0]!.id, { enabled: true })).status).toBe(200)
+    expect(await timers(h)).toHaveLength(22)
     close(h)
   })
 

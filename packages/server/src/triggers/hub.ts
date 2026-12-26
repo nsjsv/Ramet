@@ -4,7 +4,7 @@
 //   按规则（只读 actions）一个个跑动作，每个动作执行前按主人此刻的身份重判（run-actions.ts / 下面的「叫 agent」）；
 //   有一个失败就停，记录失败并写明第几个动作。结局写回记录：送达 / 跳过 / 失败 + 原因；连续 3 次失败自动暂停；
 //   失败进收件箱（inbox.ts 的 timer_failed）。
-//   派发前依次判：时间表 / 动作认得出 → 没暂停 → 连锁深度没到上限 → 每日上限（含 AI 的与只含确定性动作的分开数）→
+//   派发前依次判：时间表 / 动作认得出 → 没暂停 → 连锁深度没到上限 →
 //   判断层（以后的语义过滤插在这里，定时器不经过它）→ 跑动作。不要把派发写进认领的事务。
 // 「叫 agent」走排队发送（权限重判、忙时排队、撤回、广播都现成）：排进去之后记录停在 queued，开跑了（排队观察者 delivered）
 //   才接着跑后面的动作；记录里 results 的长度就是下一个要跑的动作，崩在中间的重启后从那里接着跑。
@@ -13,7 +13,7 @@
 // 时钟：一个 setTimeout，睡到最早的 next_at（定时器的下次、盯页面的预计汇报），最多 60 秒（兜住时钟漂移与别处改库）；tick 串行，进行中又来就跑完再跑一次。
 // 盯页面复用这套认领：到点的规则在认领事务里交给 watch.close（收走攒着的改动、算摘要），落一条外来的事件记录，之后同一条流程。
 // 停机错过的：恢复后每个过期的定时器只补触发一次（认领时下次从「现在」往后排，中间跨过的全部丢弃），通知里注明本应几点。
-// now 可注入（测试）：认领、迟到判断、24 小时上限、30 天清理、连锁窗口都用它，不用库里的 now()。
+// now 可注入（测试）：认领、迟到判断、30 天清理、连锁窗口都用它，不用库里的 now()。
 
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -34,7 +34,7 @@ import { actionReason, hasAi, parseActions, type Action } from './actions.js'
 import { cleanPayload, eventCause, type EventPayload, type TriggerSource } from './payload.js'
 import { ActionRunner, type ActionOutcome, type RunEvent } from './run-actions.js'
 import { nextAt, parseSchedule, type Schedule } from './schedule.js'
-import { RULE_LIMITS, TIMER_LIMITS } from './store.js'
+import { TIMER_LIMITS } from './store.js'
 import { expand, templateVars, type TemplateVars } from './template.js'
 
 /** 一次认领最多这么多条；满了就接着再认领一批 */
@@ -46,7 +46,6 @@ const MIN_SLEEP_MS = 1000
 const RECOVER_PENDING_MS = 60 * 60_000
 const RETENTION_MS = 30 * 24 * 60 * 60_000
 const PRUNE_EVERY_MS = 60 * 60_000
-const DAY_MS = 24 * 60 * 60_000
 const REASON_MAX = 500
 /** 动作改过的页面记这么久：投影器去抖、正文存盘都是异步的，调用链上下文传不过去，按「最近被自动化改过」认连锁 */
 const CHAIN_WINDOW_MS = 10_000
@@ -119,7 +118,6 @@ type EventRow = {
   external: boolean
   depth: number
   results: Result[]
-  ai: boolean
   role: string
   trigger_id: string
   name: string
@@ -139,7 +137,7 @@ const SELECT_DUE = `SELECT id, owner_id, source, spec, config, time_zone, next_a
   WHERE ${CLOCKED} AND enabled AND next_at IS NOT NULL AND next_at <= $1 ORDER BY next_at LIMIT ${CLAIM_BATCH} FOR UPDATE SKIP LOCKED`
 const INSERT_EVENT = `INSERT INTO trigger_events (id, trigger_id, owner_id, dedup_key, scheduled_at, created_at, status, ai, payload, actor_id, external, depth)
   VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8::jsonb, $9, $10, $11) ON CONFLICT (dedup_key) DO NOTHING RETURNING id`
-const SELECT_EVENT = `SELECT e.id, e.owner_id, e.scheduled_at, e.status, e.payload, e.external, e.depth, e.results, e.ai, u.role,
+const SELECT_EVENT = `SELECT e.id, e.owner_id, e.scheduled_at, e.status, e.payload, e.external, e.depth, e.results, u.role,
     t.id AS trigger_id, t.name, t.source, t.spec, t.time_zone, t.enabled, t.actions, t.space_id, t.scope_page
   FROM trigger_events e JOIN agent_triggers t ON t.id = e.trigger_id JOIN users u ON u.id = e.owner_id WHERE e.id = $1`
 const SETTLE = `UPDATE trigger_events SET status = $2, reason = $3, settled_at = $4 WHERE id = $1 AND status IN ('pending', 'queued') RETURNING trigger_id`
@@ -153,7 +151,6 @@ const COUNT_FAIL = `UPDATE agent_triggers SET fail_streak = fail_streak + 1,
   WHERE id = $1`
 /** 这条规则排在这一页上、还没发出去的指令 */
 const SELECT_IN_QUEUE = `SELECT q.trigger_event AS event FROM send_queue q JOIN trigger_events e ON e.id = q.trigger_event WHERE e.trigger_id = $1 AND q.page_id = $2`
-const COUNT_USED = `SELECT count(*)::int AS n FROM trigger_events WHERE owner_id = $1 AND ai = $2 AND status IN ('delivered', 'queued') AND created_at > $3`
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -395,12 +392,6 @@ export class TriggerHub {
     const actions = parseActions(ev.actions)
     if ('error' in actions) return this.settle(ev.id, 'failed', `动作认不出来：${actions.error}`)
     if (ev.depth >= CHAIN_MAX_DEPTH) return this.settle(ev.id, 'skipped', '自动化连锁太深')
-    const limit = ev.ai ? TIMER_LIMITS.daily : RULE_LIMITS.dailyPlain
-    const since = new Date(this.now().getTime() - DAY_MS)
-    const used = (await this.deps.pool.query<{ n: number }>(COUNT_USED, [ev.owner_id, ev.ai, since])).rows[0]?.n ?? 0
-    if (used >= limit) {
-      return this.settle(ev.id, 'skipped', ev.ai ? `24 小时内已经触发了 ${limit} 次，这次跳过` : `24 小时内已经执行了 ${limit} 次（不含 AI 的规则），这次跳过`)
-    }
     // 判断层（以后的语义过滤）插在这里
     await this.runFrom(ev, schedule, actions, ev.results.length)
   }

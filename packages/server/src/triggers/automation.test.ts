@@ -319,7 +319,7 @@ describe('防循环、失败与上限', () => {
     h.doc.destroy()
   })
 
-  it('每个动作执行前按主人重判：失去写权限时记录写明第几个动作；连续 3 次自动暂停；确定性动作与 AI 动作的每日次数分开算；启用中的规则最多 100 条', async () => {
+  it('每个动作执行前按主人重判：失去写权限时记录写明第几个动作；连续 3 次自动暂停；不限次数与个数', async () => {
     const h = await home()
     const c = await collection(h)
     const rule = await eventRule(h, [{ type: 'notify', text: '有动静' }, { type: 'set_props', row: c.row, set: { 数量: 1 } }])
@@ -337,29 +337,24 @@ describe('防循环、失败与上限', () => {
     expect(await s.triggers.emit({ source: 'comment', key: 'f9', actorId: h.userId, payload: {} })).toEqual([])
     await pool.query("UPDATE space_members SET role = 'owner' WHERE user_id = $1 AND space_id = $2", [h.userId, h.space])
 
-    // 只含确定性动作的不被 AI 的 50 次挡住；到 1000 次才跳过
+    // 24 小时内触发多少次都照常派发
     const plain = await eventRule(h, [{ type: 'notify', text: 'x' }], '计数')
-    const seed = (n: number, ai: boolean): Promise<unknown> =>
-      pool.query(
-        `INSERT INTO trigger_events (id, trigger_id, owner_id, dedup_key, scheduled_at, created_at, status, ai)
-         SELECT 'seed-' || $4 || '-' || i, $1, $2, 'seed:' || $4 || ':' || i, now(), now(), 'delivered', $3 FROM generate_series(1, $5) i`,
-        [plain, h.userId, ai, ai ? 'ai' : 'plain', n],
-      )
-    await seed(50, true)
+    await pool.query(
+      `INSERT INTO trigger_events (id, trigger_id, owner_id, dedup_key, scheduled_at, created_at, status, ai)
+       SELECT 'seed-' || i, $1, $2, 'seed:' || i, now(), now(), 'delivered', i % 2 = 0 FROM generate_series(1, 2000) i`,
+      [plain, h.userId],
+    )
     await s.triggers.emit({ source: 'comment', key: 'p1', actorId: h.userId, payload: {} })
     expect((await events(plain)).filter((e) => !e.id.startsWith('seed-')).map((e) => e.status)).toEqual(['delivered'])
-    await seed(1000, false)
-    await s.triggers.emit({ source: 'comment', key: 'p2', actorId: h.userId, payload: {} })
-    expect((await events(plain)).filter((e) => !e.id.startsWith('seed-')).at(-1)).toMatchObject({ status: 'skipped', reason: expect.stringContaining('1000 次') })
 
+    // 启用中的规则不限条数
     await pool.query(
       `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, time_zone, agent, actions)
-       SELECT 'many-' || i, $1, $2, 'comment', 'x', '', '{}', 'UTC', '', '[{"type":"notify","text":"x"}]' FROM generate_series(1, 99) i`,
+       SELECT 'many-' || i, $1, $2, 'comment', 'x', '', '{}', 'UTC', '', '[{"type":"notify","text":"x"}]' FROM generate_series(1, 120) i`,
       [h.space, h.userId],
     )
-    const over = await req('POST', '/api/me/automations', h.cookie, { name: 'x', source: 'timer', config: { kind: 'daily', time: '09:00' }, actions: [{ type: 'notify', text: 'x' }] })
-    expect(over.status).toBe(400)
-    expect(((await over.json()) as { error: string }).error).toContain('启用中的规则最多 100 个')
+    const more = await req('POST', '/api/me/automations', h.cookie, { name: 'x', source: 'timer', config: { kind: 'daily', time: '09:00' }, actions: [{ type: 'notify', text: 'x' }] })
+    expect(more.status).toBe(201)
     h.doc.destroy()
   })
 
@@ -378,7 +373,7 @@ describe('防循环、失败与上限', () => {
       return ((await res.json()) as { error: string }).error
     }
     expect(await bad({ name: 'x', source: 'comment', config: {}, actions: [{ type: 'notify', text: 'x' }] })).toBe('这种触发还不能在这里建')
-    expect(await bad({ name: 'x', source: 'timer', config: { kind: 'every', minutes: 5 }, actions: [{ type: 'notify', text: 'x' }] })).toContain('最短 60')
+    expect(await bad({ name: 'x', source: 'timer', config: { kind: 'every', minutes: 0 }, actions: [{ type: 'notify', text: 'x' }] })).toContain('最短 1')
     expect(await bad({ name: '', source: 'timer', config: { kind: 'daily', time: '09:00' }, actions: [] })).toBe('名字不能为空')
     expect(await bad({ name: 'x', source: 'timer', config: { kind: 'daily', time: '09:00' }, actions: [] })).toBe('至少要有一个动作')
     expect((await req('PATCH', `/api/me/automations/${rule.id}`, h.cookie, {})).status).toBe(400)

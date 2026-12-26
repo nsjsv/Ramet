@@ -3,7 +3,7 @@
  * POST   /api/ramet/watches       { page, subtree?, quiet?, instruction? } → { watch }：动作 = 叫 Genet（指令缺省见 DEFAULT_WATCH）
  * DELETE /api/ramet/watches/:id   → { ok, name }：只删盯页面的规则；还排着没发出去的指令一起拿掉
  * 闸门同 timer-tools.ts：只有 Genet 凭证、且绑的是本人的 Genet 页，否则 403；别人的 / 不存在 / 不是盯页面的统一 404；参数不合法 400（人话）。
- * 建好就生效、不弹审批（上限兜住费用）；读到过外来事件、主人还没亲自说话时增删先问（guard，ramet-consent.ts）。写入口同 AI 页（triggers/rules.ts）。 */
+ * 建好就生效、不弹审批（花的是主人自己的模型额度）；读到过外来事件、主人还没亲自说话时增删先问（guard，ramet-consent.ts）。写入口同 AI 页（triggers/rules.ts）。 */
 
 import type { Context, Hono } from 'hono'
 import type { Pool } from 'pg'

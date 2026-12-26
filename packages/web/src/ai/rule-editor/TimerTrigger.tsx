@@ -97,7 +97,7 @@ export function TimerTrigger({ draft, onChange, timeZone }: { draft: ScheduleDra
                 onChange={(minutes) => set({ minutes })}
                 aria-label={T.minutes}
               />
-              <span className="rule-muted">{draft.minutes ? T.asHours(hours(draft.minutes)) : T.minutesHint(EVERY_MIN, EVERY_MAX)}</span>
+              <span className="rule-muted">{draft.minutes && draft.minutes >= 60 ? T.asHours(hours(draft.minutes)) : T.minutesHint(EVERY_MIN, EVERY_MAX)}</span>
             </span>
           </label>
         )}

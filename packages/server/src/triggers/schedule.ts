@@ -15,7 +15,7 @@ export type Schedule =
   | { kind: 'every'; minutes: number }
 
 /** 每隔多久的上下限（分钟）：太密花用户的模型额度，太疏就该用每天 / 每周 */
-export const EVERY_MINUTES = { min: 60, max: 7 * 24 * 60 } as const
+export const EVERY_MINUTES = { min: 1, max: 7 * 24 * 60 } as const
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE

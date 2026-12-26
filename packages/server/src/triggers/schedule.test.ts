@@ -21,10 +21,11 @@ describe('parseSchedule', () => {
     expect(ok({ kind: 'weekly', days: [3, 1, 3], time: '18:00' })).toEqual({ kind: 'weekly', days: [1, 3], time: '18:00' })
     expect(ok({ kind: 'once', at: '2026-11-7 9:00' })).toEqual({ kind: 'once', at: '2026-11-07T09:00' })
     expect(ok({ kind: 'every', minutes: 60 })).toEqual({ kind: 'every', minutes: 60 })
+    expect(ok({ kind: 'every', minutes: 1 })).toEqual({ kind: 'every', minutes: 1 })
   })
 
   it('拒绝：间隔太短 / 太长 / 非整数，days 空或越界，HH:MM 越界，once 格式或日期不存在，kind 不认', () => {
-    expect(err({ kind: 'every', minutes: 59 })).toContain('最短 60')
+    expect(err({ kind: 'every', minutes: 0 })).toContain('最短 1')
     expect(err({ kind: 'every', minutes: 10081 })).toContain('最长 7 天')
     expect(err({ kind: 'every', minutes: 90.5 })).toContain('整数')
     expect(err({ kind: 'weekly', days: [], time: '09:00' })).toContain('days')

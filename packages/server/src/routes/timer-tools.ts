@@ -4,8 +4,8 @@
  * PATCH  /api/ramet/timers/:id   { name?, instruction?, schedule?, enabled? } → { timer }
  * DELETE /api/ramet/timers/:id   → { ok, name }：还排着没发出去的指令一起拿掉
  * 只有 Genet 凭证、且凭证绑的是本人的 Genet 页才行（同 dispatch_task 的闸门），否则 403；只看得到 / 改得了自己的、目标在这个 Genet 页名下的，
- * 别人的 / 不存在统一 404；参数不合法 400，原因是人话（Genet 照着改或问用户）。设好就生效，不弹审批：
- * 上限（启用中的个数、间隔、每日次数）兜住费用。只有 Genet 读到过外来事件（别人的评论、外部请求）、主人还没亲自说话时，
+ * 别人的 / 不存在统一 404；参数不合法 400，原因是人话（Genet 照着改或问用户）。设好就生效，不弹审批
+ * （花的是主人自己的模型额度）。只有 Genet 读到过外来事件（别人的评论、外部请求）、主人还没亲自说话时，
  * 增删改先弹审批（guard，ramet-consent.ts）。增删改后让时钟重排、AI 页与收件箱重拉。 */
 
 import type { Context, Hono } from 'hono'

@@ -284,16 +284,10 @@ describe('内置规则', () => {
     expect(eventRow.status).toBe(400)
     expect(((await eventRow.json()) as { error: string }).error).toContain('评论触发的规则没有「事件所在的行」')
 
-    // 内置规则不占「启用中最多 100 条」的名额，关了再开也不被自己建的规则挡住
-    const space = (await pool.query<{ space_id: string }>('SELECT space_id FROM agent_triggers WHERE id = $1', [rule])).rows[0]!.space_id
-    await pool.query(
-      `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, time_zone, agent, actions)
-       SELECT 'many-' || i, $1, $2, 'webhook', 'x', '', '{}', 'UTC', '', '[{"type":"notify","text":"x"}]' FROM generate_series(1, 99) i`,
-      [space, w.alice.id],
-    )
+    // 自己建的规则和内置规则并存，内置的关了再开照常
     const timer = { name: 't', source: 'timer', config: { kind: 'daily', time: '09:00' }, actions: [{ type: 'notify', text: 'x' }] }
     expect((await req('POST', '/api/me/automations', { cookie: w.alice.cookie }, timer)).status).toBe(201)
-    expect((await req('POST', '/api/me/automations', { cookie: w.alice.cookie }, timer)).status).toBe(400)
+    expect((await req('POST', '/api/me/automations', { cookie: w.alice.cookie }, timer)).status).toBe(201)
     expect((await req('PATCH', `/api/me/automations/${rule}`, { cookie: w.alice.cookie }, { enabled: true })).status).toBe(200)
     await settled(w.sse, 2)
     close(w)

@@ -19,21 +19,10 @@ import type { TriggerSource } from './payload.js'
 import { describeSchedule, localStamp, nextAt, parseSchedule, serverTimeZone, validTimeZone, type Schedule } from './schedule.js'
 
 export const TIMER_LIMITS = {
-  /** 每人启用中的定时器 */
-  enabled: 20,
-  /** 每人 24 小时内含 AI 动作的触发次数（送达 + 还排着的），超了这次跳过 */
-  daily: 50,
   /** 连续失败这么多次自动暂停 */
   failStreak: 3,
   name: 40,
   instruction: 4000,
-} as const
-
-export const RULE_LIMITS = {
-  /** 每人启用中的规则（含定时器） */
-  enabled: 100,
-  /** 每人 24 小时内只含确定性动作的执行次数 */
-  dailyPlain: 1000,
 } as const
 
 export type TriggerStatus = 'pending' | 'queued' | 'delivered' | 'skipped' | 'failed'
@@ -240,19 +229,6 @@ export async function legacyColumns(pool: Pick<Pool, 'query'>, ownerId: string, 
   return { target: home?.page_id ?? null, agent: ASSISTANT_ID, instruction: ai.instruction }
 }
 
-/** 启用中的不能超过上限（定时器 20 个，规则一共 100 个）。先锁住这个人的用户行：并发建两个也不会一起穿过去。
- *  内置规则（builtin.ts）不算：每人固定两条、默认开，算进去就是平白少了两个名额，关掉再开也可能被自己建的规则挡住 */
-export async function checkEnabledLimit(db: PoolClient, ownerId: string, exceptId: string, source: TriggerSource): Promise<void> {
-  await db.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [ownerId])
-  const counted = await db.query<{ all: number; timers: number }>(
-    `SELECT count(*)::int AS all, count(*) FILTER (WHERE source = 'timer')::int AS timers FROM agent_triggers WHERE owner_id = $1 AND enabled AND builtin IS NULL AND id <> $2`,
-    [ownerId, exceptId],
-  )
-  const n = counted.rows[0] ?? { all: 0, timers: 0 }
-  if (source === 'timer' && n.timers >= TIMER_LIMITS.enabled) throw new TimerError(400, `启用中的定时器最多 ${TIMER_LIMITS.enabled} 个：先删掉或暂停几个`)
-  if (n.all >= RULE_LIMITS.enabled) throw new TimerError(400, `启用中的规则最多 ${RULE_LIMITS.enabled} 个：先删掉或暂停几个`)
-}
-
 /** 新建（只有 Genet 能建：home = 它的 Genet 页） */
 export async function createTimer(pool: Pool, scope: Required<TimerScope>, input: Record<string, unknown>, now: Date): Promise<TimerView> {
   const name = text(input.name, TIMER_LIMITS.name, '名字')
@@ -263,14 +239,11 @@ export async function createTimer(pool: Pool, scope: Required<TimerScope>, input
   const next = firstAt(s, tz, now)
   const id = randomUUID()
   const legacy = await legacyColumns(pool, scope.ownerId, [target.action])
-  await withTransaction(pool, async (db) => {
-    await checkEnabledLimit(db, scope.ownerId, id, 'timer')
-    await db.query(
-      `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, time_zone, target_page, agent, next_at, actions)
-       VALUES ($1, $2, $3, 'timer', $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb)`,
-      [id, target.space, scope.ownerId, name, instruction, JSON.stringify(s), tz, legacy.target, legacy.agent, next, JSON.stringify([target.action])],
-    )
-  })
+  await pool.query(
+    `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, time_zone, target_page, agent, next_at, actions)
+     VALUES ($1, $2, $3, 'timer', $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb)`,
+    [id, target.space, scope.ownerId, name, instruction, JSON.stringify(s), tz, legacy.target, legacy.agent, next, JSON.stringify([target.action])],
+  )
   return (await getTimer(pool, scope, id))!
 }
 
@@ -324,7 +297,6 @@ export async function applyPatch(
     // 内置规则删不掉：只提示改动作
     if (reason) throw new TimerError(400, resumed && !patch.actions ? `${reason}：恢复了也触发不了，${builtin ? '' : '删掉它，或者'}改一下动作` : reason)
   }
-  if (resumed && !cur.builtin) await checkEnabledLimit(db, owner.id, cur.id, cur.source)
   if (cur.source === 'page_watch' && (!enabled || resumed)) {
     await clearWatch(db, cur.id)
     next = null

@@ -8,7 +8,7 @@
 //   webhook     向外 webhook：POST JSON 到 url（出站防护，内网地址拒绝，10 秒超时）；body 缺省 = { rule, event, payload }
 //   ai_gen      刷新 AI 块：按 page 上那个 AI 块（block = 块 id）的提示词重新生成（ai-gen.ts，主人的模型连接）
 //   ai_prop     填 AI 属性：按合集 collection 里 AI 属性 prop 的要求给一行（row = 'event' 或行 id）填值（ai-prop.ts）
-// 有 genet / agent / ai_gen 的规则算「含 AI」，每日次数上限更低（hasAi）。这里只校验形状；页面、行、agent 能不能用由保存时与每次执行前现判。
+// 有 genet / agent / ai_gen 的规则算「含 AI」（hasAi，记在触发记录上）。这里只校验形状；页面、行、agent 能不能用由保存时与每次执行前现判。
 
 import { ASSISTANT_ID } from '../agents/assistant-agent.js'
 

@@ -18,7 +18,7 @@
 //                     只是表单要在页面里答，条目只给入口
 //   comment           评论：有人回复了我参与的串 / @了我 / 在我建的页面上新开了串，一个串一条（规则与 SQL 在 comments/inbox.ts）
 //   timer_failed      我的定时器 / 规则没能触发（触发记录 failed，含连续失败自动暂停）：只给主人，7 天内、最多 30 条，可「知道了」消掉。
-//                     source = 规则的来源（timer = 定时器）。跳过的（上一次还排着、超了每日上限）不进收件箱，只在 AI 页的列表里显示最近一次结果
+//                     source = 规则的来源（timer = 定时器）。跳过的（上一次还排着）不进收件箱，只在 AI 页的列表里显示最近一次结果
 //   automation        规则的「发通知」动作写给我的一条通知（triggers/inbox-items.ts）：7 天内、最多 30 条，可「知道了」消掉
 //   doc_mention       有人在正文里 @了我（triggers/inbox-items.ts）：每页一条，打开那一页即看过（inbox_seen，同 done）
 //   share             有人把一页分享给了我（page-share-inbox.ts）：每页一条，打开那一页即看过（同 doc_mention）

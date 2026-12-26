@@ -8,13 +8,13 @@ const SCHEDULE = {
   type: 'object',
   description:
     '时间表，按用户时区的本地时间：' +
-    'once = 只一次（填 at）；daily = 每天（填 time）；weekly = 每周几（填 days 和 time，工作日 = [1,2,3,4,5]）；every = 每隔多少分钟（填 minutes，最少 60）',
+    'once = 只一次（填 at）；daily = 每天（填 time）；weekly = 每周几（填 days 和 time，工作日 = [1,2,3,4,5]）；every = 每隔多少分钟（填 minutes，最少 1）',
   properties: {
     kind: { type: 'string', enum: ['once', 'daily', 'weekly', 'every'] },
     at: { type: 'string', description: 'once 用：本地时间 YYYY-MM-DDTHH:MM，如 2026-11-07T09:00，必须晚于现在' },
     time: { type: 'string', description: 'daily / weekly 用：24 小时制 HH:MM，如 09:00' },
     days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'weekly 用：1 = 周一 … 7 = 周日' },
-    minutes: { type: 'integer', minimum: 60, maximum: 10080, description: 'every 用：间隔分钟数，60 到 10080（7 天）' },
+    minutes: { type: 'integer', minimum: 1, maximum: 10080, description: 'every 用：间隔分钟数，1 到 10080（7 天）' },
   },
   required: ['kind'],
 }

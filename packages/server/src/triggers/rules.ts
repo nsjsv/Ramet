@@ -40,7 +40,6 @@ import { describeWatch, parseWatchConfig } from './sources/page-watch-format.js'
 import { describeWebhook, HOOK_PREFIX, newHookToken, parseWebhookConfig } from './sources/webhook.js'
 import {
   applyPatch,
-  checkEnabledLimit,
   clearWatch,
   firstAt,
   legacyColumns,
@@ -331,15 +330,12 @@ export async function createRule(deps: RuleDeps, owner: User, input: Record<stri
   const id = randomUUID()
   const hook = source === 'webhook' ? newHookToken() : null
   const config = hook ? { hint: hook.hint } : parsedConfig.config
-  await withTransaction(pool, async (db) => {
-    await checkEnabledLimit(db, owner.id, id, source)
-    await db.query(
-      `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, config, time_zone, target_page, agent, next_at, actions, scope_page, hook_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb, $14, $15)`,
-      [id, space, owner.id, source, name, legacy.instruction, JSON.stringify(parsedConfig.spec), JSON.stringify(config), tz, legacy.target, legacy.agent, next,
-        JSON.stringify(actions), scopePage, hook?.hash ?? null],
-    )
-  })
+  await pool.query(
+    `INSERT INTO agent_triggers (id, space_id, owner_id, source, name, instruction, spec, config, time_zone, target_page, agent, next_at, actions, scope_page, hook_hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb, $14, $15)`,
+    [id, space, owner.id, source, name, legacy.instruction, JSON.stringify(parsedConfig.spec), JSON.stringify(config), tz, legacy.target, legacy.agent, next,
+      JSON.stringify(actions), scopePage, hook?.hash ?? null],
+  )
   return { rule: (await getRule(deps, owner.id, id))!, hookPath: hook ? HOOK_PREFIX + hook.token : null }
 }
 
