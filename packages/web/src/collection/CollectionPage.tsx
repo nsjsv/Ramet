@@ -135,7 +135,7 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
       />
       <div className="editor-page collection-page" data-flip>
         {id && <PageIconHeader pageId={id} icon={page?.icon ?? null} readOnly={readOnly} onChanged={onChanged} />}
-        <div className="page-title title-editor" ref={titleRef} />
+        <div className="page-title title-editor" ref={titleRef} data-title={page?.title || '\u200b'} />
         <div ref={surfaceRef}>
           {handle && (
             <CollectionSurface

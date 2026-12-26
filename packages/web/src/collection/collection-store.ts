@@ -15,7 +15,7 @@
  *   关联到的集合有变要重取的判定在 collection-deps.ts，行页面属性区单独取的那一行在 row-watch.ts，这里只接线。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import {
   parseCollection,
   pickView,
@@ -34,6 +34,7 @@ import { selfId } from '../people'
 import { randomUuid } from '../uuid'
 import { collectionTransport, type NewRowInput, type RowPatch, type RowSet, type RowWithRefs } from './collection-api'
 import { createCorePool, type CacheOptions, type ColdCollection } from './collection-cache'
+import { collectionDisk, type CollectionDisk, type KeptCollection } from './collection-disk'
 import { createEchoes, ECHO_TTL } from './collection-echoes'
 import { depsChanged, depsSnapshot } from './collection-deps'
 import { hasReverse, normalizeRelation, splitWrite, withValues, type SplitWrite } from './relation-write'
@@ -82,6 +83,8 @@ export type CollectionTransport = {
   row?: (cid: string, rowId: string) => Promise<RowWithRefs>
   /** 人员排序用的显示名（与服务端按用户名排同一口径） */
   nameOf?: (spaceId: string | null, userId: string) => string | undefined
+  /** 本机存的那份（collection-disk.ts）；不给 = 不存（测试） */
+  disk?: CollectionDisk
   /** 比 UTC 快多少分钟；缺省取本机时区 */
   tzOffset?: () => number
 }
@@ -139,6 +142,8 @@ export type CollectionHandle = {
 }
 
 export type NewRow = { id: string; ready: Promise<CollectionRow | null> }
+
+const DISK_SAVE_MS = 500
 
 /** 批量接口每次最多带多少行（与服务端 routes/collections.ts 的上限一致） */
 const BULK_SET_MAX = 500
@@ -215,7 +220,18 @@ function createCore(
   let deps = depsSnapshot(null, null)
   let compSig: string | null = null
 
-  const emit = (): void => listeners.forEach((l) => l())
+  // 服务端确认过的内容才往本机存。改动是一阵一阵来的，停下来再写
+  const { disk } = transport
+  let diskTimer: ReturnType<typeof setTimeout> | undefined
+  const saveToDisk = (): void => {
+    clearTimeout(diskTimer)
+    diskTimer = undefined
+    if (synced && status !== 'denied') disk?.save(cid, link.doc, coldWins(wins.values()))
+  }
+  const emit = (): void => {
+    if (disk && synced && !dead) diskTimer ??= setTimeout(saveToDisk, DISK_SAVE_MS)
+    listeners.forEach((l) => l())
+  }
   const single = createRowWatch(transport.row && ((rowId) => transport.row!(cid, rowId)), emit, (next) => (lastRefs = next))
   const tz = (): number => transport.tzOffset?.() ?? -new Date().getTimezoneOffset()
   // refs 给公式用（逐个显示的汇总按目标属性的选项换名字），与服务端窗口查询的口径一致
@@ -332,6 +348,20 @@ function createCore(
   for (const w of cold?.wins ?? []) wins.set(scopeKey(w.viewId, w.scope), warmWin(w))
   root.observeDeep(recompute)
   recompute()
+  /** 本机存的那份到了：服务端还没同步过就拿它打底，窗口先画旧的（在途的取数照常落下来盖掉） */
+  function warmFromDisk(kept: KeptCollection): void {
+    warm = true
+    for (const w of kept.wins) {
+      const key = scopeKey(w.viewId, w.scope)
+      const win = wins.get(key)
+      if (!win) wins.set(key, warmWin(w))
+      else if (!win.state.window) win.state = { ...win.state, window: w.state.window }
+    }
+    // origin 是连接自己：内容本来就是从服务端来的，不再发回去
+    Y.applyUpdate(link.doc, kept.update, link.provider)
+    recompute()
+  }
+  if (!cold) void disk?.load(cid).then((kept) => kept && !dead && !synced && status !== 'denied' && warmFromDisk(kept))
   link.onSynced(() => {
     const again = synced
     synced = true
@@ -345,6 +375,7 @@ function createCore(
   })
   link.onDenied(() => {
     status = 'denied'
+    disk?.drop(cid)
     emit()
   })
   link.onStateless((payload) => {
@@ -780,6 +811,7 @@ function createCore(
       if (refs === 0) onIdle()
     },
     teardown: (keep) => {
+      clearTimeout(diskTimer) // 不补写：退出登录也走到这里，那时本机的库已经换成下一个人的
       dead = true
       root.unobserveDeep(recompute)
       listeners.clear()
@@ -833,7 +865,7 @@ export function createCollectionStore(transport: CollectionTransport, cache?: Ca
   }
 }
 
-const store = createCollectionStore(collectionTransport)
+const store = createCollectionStore({ ...collectionTransport, disk: collectionDisk })
 export const openCollection = store.open
 export const syncCollectionPages = store.syncPages
 export const resetCollectionCache = store.reset

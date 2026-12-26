@@ -3,9 +3,11 @@
  * 旧标签页按需加载的 chunk 还拉得到。
  * 版本号是构建时 index.html 的内容哈希（vite.config.ts 的 buildVersion）：本页的在 <meta name="ramet-build">，
  * 线上最新的在 /version.json。dev 没有 meta，整个组件不工作。
+ * 查到新版先把本机存的入口页换掉（app-shell.ts），再弹提示：点刷新拿到的就是新版。
  * 什么时候查：control 通道（重）连上（部署重启 server 时连接会断一次；只改前端的部署不重启，靠后两条）、标签页回到前台、前台时每 5 分钟。 */
 
 import { useEffect, useState } from 'react'
+import { keepShell, replaceShell } from './app-shell'
 import { listenControl } from './control'
 import { COPY } from './copy'
 import { Icon } from './icons'
@@ -41,6 +43,8 @@ export default function UpdateNotice() {
       busy = true
       last = Date.now()
       const id = await latestBuild()
+      // 存不成只是下次打开慢一点，提示照弹
+      if (id) await (id === CURRENT ? keepShell() : replaceShell()).catch((err: unknown) => console.error('app shell:', err))
       busy = false
       // 回滚到本页这一版时收起提示
       if (id) setLatest(id === CURRENT ? null : id)

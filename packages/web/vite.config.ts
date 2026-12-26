@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { brotliCompressSync } from 'node:zlib'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -59,6 +60,26 @@ function buildVersion(): Plugin {
   }
 }
 
+/** 首屏那几个文件另出一份 brotli（<文件>.br，server 的 web-static.ts 认）：比 gzip 再小近两成，压一次要一秒多，
+ * 所以在构建时压好；按需加载的由 server 现压 gzip */
+function brotliFirstScreen(): Plugin {
+  let outDir = 'dist'
+  return {
+    name: 'ramet-brotli-first-screen',
+    apply: 'build',
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      const html = readFileSync(join(outDir, 'index.html'), 'utf8')
+      for (const [, path] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
+        const file = join(outDir, path!)
+        writeFileSync(`${file}.br`, brotliCompressSync(readFileSync(file)))
+      }
+    },
+  }
+}
+
 /** 首屏必用、升级不频繁的第三方库各自成 chunk，业务代码改了这些文件名不变，老用户只重下业务 chunk。
  * 只认这四组（按包名，取路径里最后一个 node_modules 之后的包），其余返回 undefined 交给 Rollup。
  * 坑：Rollup 会把组内模块的全部静态依赖（不看 tree-shaking）一并吸进组里，已按需 import() 的库
@@ -84,7 +105,7 @@ function vendorChunk(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [react(), twemojiAssets(), buildVersion()],
+  plugins: [react(), twemojiAssets(), buildVersion(), brotliFirstScreen()],
   build: {
     rollupOptions: { output: { manualChunks: vendorChunk } },
   },

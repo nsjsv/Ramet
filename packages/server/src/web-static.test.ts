@@ -3,7 +3,7 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { webRootFromEnv, webStatic } from './web-static.js'
@@ -109,6 +109,16 @@ describe('webStatic', () => {
     expect(await plain.text()).toBe(BIG_JS)
     const small = await app.request('/version.json', { headers: { 'accept-encoding': 'gzip' } })
     expect(small.headers.get('content-encoding')).toBeNull()
+  })
+
+  test('brotli：构建时压好的那份，客户端认才给', async () => {
+    const br = brotliCompressSync(BIG_JS)
+    await writeFile(join(dir, 'releases', 'r1', 'assets', 'index-abc.js.br'), br)
+    const res = await app.request('/assets/index-abc.js', { headers: { 'accept-encoding': 'gzip, br' } })
+    expect(res.headers.get('content-encoding')).toBe('br')
+    expect(res.headers.get('vary')).toBe('Accept-Encoding')
+    expect(brotliDecompressSync(Buffer.from(await res.arrayBuffer())).toString()).toBe(BIG_JS)
+    expect((await app.request('/assets/index-abc.js', { headers: { 'accept-encoding': 'gzip' } })).headers.get('content-encoding')).toBe('gzip')
   })
 
   test('ETag 命中回 304；HEAD 只有头', async () => {

@@ -1,10 +1,32 @@
-/* ---------- Ramet 的 service worker：只管系统通知（推送 + 点击），不拦任何请求 ----------
- * 不加 fetch 处理：页面、接口照旧直连服务器，发版不会被旧缓存卡住。
+/* ---------- Ramet 的 service worker：打开网站时给存着的入口页，以及系统通知（推送 + 点击） ----------
+ * 入口页由页面存（src/app-shell.ts），这里只取。接口、脚本、公开页、授权页一概不碰，照旧直连服务器。
  * 推送内容由服务端组好（packages/shared/src/inbox-notice.ts）：{ title, body, url, tag }。
  * 页面自己弹的桌面通知（推送用不了时的兜底）也走 registration.showNotification，点击同样落到这里。 */
 
-self.addEventListener('install', () => self.skipWaiting())
+const SHELL = 'ramet-shell'
+/** 登录后的界面。/connect、/oauth 这些要用户点头的页面不在里面，永远用线上的 */
+const APP_PATH = /^\/($|page\/|inbox$|ai($|\/)|spaces\/)/
+/** 服务器上旧脚本只留 14 天：入口页存得太久，它要的脚本可能已经没了 */
+const SHELL_MAX_MS = 7 * 86_400_000
+
+self.addEventListener('install', (event) => {
+  // 打开页面以外的请求不必叫醒这里（支持静态路由的浏览器）；不支持就都经过一下 fetch 事件，结果一样
+  if (event.addRoutes) event.waitUntil(event.addRoutes({ condition: { not: { requestMode: 'navigate' } }, source: 'network' }).catch(() => undefined))
+  self.skipWaiting()
+})
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
+
+async function appShell(request) {
+  const kept = await (await caches.open(SHELL)).match('/')
+  // 没有日期头算出来是 NaN，比较为假，走网络
+  return kept && Date.now() - Date.parse(kept.headers.get('date')) < SHELL_MAX_MS ? kept : fetch(request)
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event
+  if (request.mode !== 'navigate' || request.destination !== 'document' || request.method !== 'GET') return
+  if (APP_PATH.test(new URL(request.url).pathname)) event.respondWith(appShell(request))
+})
 
 self.addEventListener('push', (event) => {
   let data = {}

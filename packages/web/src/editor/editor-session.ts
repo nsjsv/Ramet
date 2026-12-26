@@ -92,6 +92,7 @@ import { collectionInlineSchema, collectionLinkSchema, collectionPaste } from '.
 import { collectionBlockViews } from '../collection/block-view'
 import { commentHighlights } from '../comments/comment-anchor'
 import { commentsChanged } from '../comments/comments-store'
+import { pageDbName } from '../local-dbs'
 
 // collab 插件内含 yUndoPlugin（Yjs UndoManager），这里只补快捷键绑定。
 
@@ -189,7 +190,7 @@ export function startEditorSession(deps: EditorSessionDeps): () => void {
   // doc 每笔 update 由 y-indexeddb 直写 updates store，销毁不丢数据。
   // 创建顺序 provider → idb，销毁反序（见 cleanup 串行链最末）。idb 加载完本地数据（空库也发）
   // 会 emit 'synced'，与 ws 的 'synced' 先到先得触发编辑器创建（见下方 tryStart）。
-  const idb = new IndexeddbPersistence(`ramet-page-${id}`, provider.document)
+  const idb = new IndexeddbPersistence(pageDbName(id), provider.document)
 
   // 仅「从未 synced 成功过」且 close 码是服务端拒绝码时清该页 IDB（非成员 / 被收权：
   // 4401 Unauthorized / 4403 Forbidden）。普通 destroy（1000/1005）与掉线 / 服务器重启重连（1006）

@@ -490,7 +490,7 @@ export default function EditorPage({
             onAddCover={page && !page.cover ? () => void addRandomCover(id).then(onChanged, (err: unknown) => console.error(err)) : undefined}
           />
         )}
-        <div className="page-title title-editor" ref={titleRef} />
+        <div className="page-title title-editor" ref={titleRef} data-title={page?.title || '\u200b'} />
         {runDetail && (
           <RunHead
             detail={runDetail}

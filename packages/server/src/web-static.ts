@@ -2,6 +2,7 @@
 // 挂在所有子应用之前（index.ts）：子应用自己 use('*', requireAuth)，挂得晚了匿名打开页面会被拦成 401。
 // 产物目录每个请求现解析（realpath 不缓存）：部署机上它经软链指向当前 release，切换 release 后不用重启 server 就出新前端。
 // 目录不存在（dev 由 vite 出页面）就整个不接管。
+// 压缩：构建时压好的 <文件>.br 优先（首屏那几个，vite.config.ts），没有的现压 gzip。
 //
 // 缓存规则：
 // - 带内容哈希的 /assets/、文件名即码点的 /twemoji/、换版本就换名的精灵图：一年 immutable；
@@ -105,7 +106,12 @@ export function webStatic(root: string): MiddlewareHandler {
     if (ifNoneMatch?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers })
 
     let body: Buffer
-    if (compressible && /\bgzip\b/.test(c.req.header('accept-encoding') ?? '')) {
+    const accepts = c.req.header('accept-encoding') ?? ''
+    const brotli = compressible && /\bbr\b/.test(accepts) ? await readFile(`${found.file}.br`).catch(() => null) : null
+    if (brotli) {
+      body = brotli
+      headers.set('Content-Encoding', 'br')
+    } else if (compressible && /\bgzip\b/.test(accepts)) {
       const key = `${found.file}\0${etag}`
       const hit = gzipped.get(key)
       body = hit ?? gzipSync(await readFile(found.file))

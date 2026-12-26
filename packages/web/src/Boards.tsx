@@ -21,6 +21,7 @@ import { PageTreeBoard, type PageDrag, type PageNode } from './PageTree'
 import { publishBoards } from './boards-store'
 import { Icon } from './icons'
 import { useKeptScroll } from './kept-scroll'
+import { readBoards, storeBoards } from './list-cache'
 import { usePersistentSet } from './tree-state'
 import { confirmDialog } from './ui/dialog'
 import { toast, toastError } from './ui/toast'
@@ -100,7 +101,12 @@ export default function Boards({
    *  上次的列表先画（cached-load.ts），后台重取 */
   const spaceIdsKey = spaceIds.join(',')
   const loaded = useCachedLoad<BoardsPayload>('boards:', () => api.listBoards(), [spaceIdsKey])
-  const data = loaded.data
+  // 刚打开网站时内存里还没有：先画本机上次存的，侧栏不用等这一趟
+  const [kept] = useState(() => readBoards(me))
+  const data = loaded.data ?? kept
+  useEffect(() => {
+    if (loaded.data) storeBoards(me, loaded.data)
+  }, [loaded.data, me])
   useEffect(() => {
     if (loaded.error) console.error(loaded.error)
   }, [loaded.error])

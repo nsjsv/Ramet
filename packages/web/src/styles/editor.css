@@ -196,6 +196,12 @@
   color: var(--ink-3);
 }
 
+/* 标题编辑器要等连上服务端才建（合集、第一次打开的文档）：先画页面列表里的标题，字和高度都不变，建好了原地接上 */
+.title-editor:empty::before {
+  content: attr(data-title);
+  white-space: pre-wrap;
+}
+
 /* 标题段落：压掉 UA 默认外边距（正文那套 margin 已圈进 .editor-root） */
 .title-editor p {
   margin: 0;

@@ -2,7 +2,7 @@
  * 页面树渲染 / 拖拽 / 正文镜像在 PageTree.tsx，树列表容器在 Boards.tsx；这里只有
  * 壳（头部 / 搜索 / 空间 footer）、listPages 编排、建页 / 删页 / 空间菜单，然后渲染
  * <Boards>（单一列表：该空间页面树 + 目录树）。 */
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { api, type Page, type SearchHit, type Space, type User } from './api'
 import { COPY } from './copy'
@@ -10,7 +10,6 @@ import { PageIcon } from './PageIcon'
 import { Icon } from './icons'
 import type { PageNode } from './PageTree'
 import RecycleBin from './RecycleBin'
-import SettingsModal from './SettingsModal'
 import { onOpenSettings, type SettingsTarget } from './settings-bus'
 import Boards from './Boards'
 import { collectionApi } from './collection/collection-api'
@@ -24,6 +23,11 @@ import { Checkbox } from './ui/Checkbox'
 import { canPrivatize } from './page-area'
 import { useMyShares } from './page-share'
 import SpaceAiRow from './assistant/SpaceAiRow'
+
+const loadSettings = () => import('./SettingsModal')
+const SettingsModal = lazy(loadSettings)
+/** 设置平时不下载；登录后空闲时预取（App 外壳调用），点开不用等 */
+export const preloadSettings = (): void => void loadSettings().catch(() => {})
 
 // 侧栏顶部搜索框：GET /api/search?q= 防抖下拉，命中点击跳页
 function SidebarSearch({ onPick }: { onPick: (id: string) => void }) {
@@ -410,7 +414,7 @@ export default function Sidebar({
         <RecycleBin space={selected} pages={pages} onClose={() => setTrashOpen(false)} onChanged={onChanged} />
       )}
       {settingsOpen && (
-        <SettingsModal
+        <Suspense fallback={null}><SettingsModal
           user={user}
           space={selected}
           initialTab={settingsTab}
@@ -430,7 +434,7 @@ export default function Sidebar({
           onLogout={onLogout}
           onAvatarChange={onAvatarChange}
           pages={pages}
-        />
+        /></Suspense>
       )}
     </aside>
   )

@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
+import { dropShell } from './app-shell'
 import { diagnosticsEnabled, initClientDiagnostics } from './debug-log'
 import { installFileFallback } from './file-fallback'
 import './styles.css'
@@ -45,7 +46,7 @@ window.addEventListener('vite:preloadError', () => {
   } catch {
     return // sessionStorage 不可用就记不住刷没刷过：宁可不刷，也不冒循环刷新的险
   }
-  location.reload()
+  void dropShell().finally(() => location.reload()) // 本机存的入口页也是旧的，不删的话刷新还是它
 })
 
 // 不用 StrictMode：dev 下双调用 effect 会重复建页/重复连 WS

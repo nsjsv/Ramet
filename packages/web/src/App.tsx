@@ -5,8 +5,11 @@ import { subscribeControl } from './control'
 import { startFavoritesSync } from './favorites-store'
 import { setSelf } from './people'
 import { COPY } from './copy'
-import { keep, recall, setMemoryOwner } from './device-memory'
-import Sidebar from './Sidebar'
+import { keep, memoryOwner, recall, setMemoryOwner } from './device-memory'
+import { knownUser, rememberUser } from './known-user'
+import { forgetLists, pagesCacheKey, readSpaces, storeSpaces, writeCache } from './list-cache'
+import { claimUnownedPages, forgetLocalDbs } from './local-dbs'
+import Sidebar, { preloadSettings } from './Sidebar'
 import EditorPage from './Editor'
 import CollectionPage from './collection/CollectionPage'
 import { resetCollectionCache, syncCollectionPages, syncCollectionSpaces } from './collection/collection-store'
@@ -67,23 +70,6 @@ const SIDEBAR_W_MIN = 180
 const SIDEBAR_W_MAX = 480
 const clampSidebarW = (w: number) => Math.min(SIDEBAR_W_MAX, Math.max(SIDEBAR_W_MIN, Math.round(w)))
 
-/* 列表缓存（pages/spaces，按用户隔离）：刷新先秒出侧栏树（挂载时从 localStorage 播种），
- * 首个 GET 校准后置 hydrated。key 按 uid 分，同浏览器换账号互不可见对方缓存。 */
-const pagesCacheKey = (uid: string) => `ramet_cache_pages_${uid}`
-const spacesCacheKey = (uid: string) => `ramet_cache_spaces_${uid}`
-
-/** 读列表缓存：解析失败 / 结构不对按无缓存（null），不抛错（脏数据不能白屏） */
-function readListCache<T>(key: string): T[] | null {
-  try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as T[]) : null
-  } catch {
-    return null
-  }
-}
-
 interface Auth {
   user: User | null
   setUser: (user: User | null) => void
@@ -104,13 +90,21 @@ export function useAuth(): Auth {
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUserState] = useState<User | null>(null)
+  const [user, setUserState] = useState<User | null>(() => {
+    const known = knownUser()
+    setMemoryOwner(known?.id ?? null)
+    return known
+  })
   const [setupNeeded, setSetupNeeded] = useState(false)
-  const [probing, setProbing] = useState(true) // me 探测期：渲染加载态，防闪登录页
+  const [probing, setProbing] = useState(user === null) // 不知道是谁时的 me 探测期：渲染加载态，防闪登录页
+  // 点了退出：打开时问「我是谁」的那次请求晚回来，不能又把人登回去
+  const left = useRef(false)
   // 换人的唯一入口：界面状态的记忆先换到这个人名下，再渲染他的界面（组件挂载时就读记忆）
   const setUser = useCallback((next: User | null) => {
     setMemoryOwner(next?.id ?? null)
-    setUserState(next)
+    rememberUser(next)
+    // 和手上的一样就不换：打开时先按上次的画，核对完多半没变，别让整个界面重画一遍
+    setUserState((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next))
   }, [])
 
   useEffect(() => {
@@ -122,7 +116,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then((me) => {
-        if (!cancelled) setUser(me)
+        if (!cancelled && !left.current) setUser(me)
       })
       .catch(() => {
         // 401 说明未登录，探测是否首启（users 空表）；失败按「不需要初始化」处理，走登录页
@@ -152,10 +146,17 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, [uid])
 
   const logout = useCallback(() => {
-    // 先注销这台设备的系统通知（要带着还有效的登录 cookie），下一个在这台设备登录的人不会收到上一个人的通知
+    const uid = memoryOwner()
+    left.current = true
+    // 先注销这台设备的系统通知（要带着还有效的登录 cookie），下一个在这台设备登录的人不会收到上一个人的通知。
+    // 退成了才删本机存的内容：断着网时里面可能有还没传上去的字
     void forgetDevice()
       .then(() => api.logout())
-      .catch(() => {}) // 接口失败（会话已死/断网）也要清本地态
+      .then(() => {
+        forgetLists(uid)
+        return forgetLocalDbs(uid)
+      })
+      .catch((err: unknown) => console.error('logout:', err)) // 接口失败（会话已死/断网）也要清本地态
     sessionStorage.removeItem(PENDING_PATH_KEY) // 别把上个会话的邀请 / 接入确认带到下次登录
     setUser(null)
   }, [])
@@ -248,7 +249,7 @@ function Shell({ user }: { user: User }) {
   // 页面缓存带着上次同步的游标（page-sync.ts）：刷新网页先用缓存画，再带游标只拉变过的页
   const [pagesCache] = useState(() => loadPagesCache(pagesCacheKey(user.id)))
   const [pages, setPages] = useState<Page[] | null>(() => pagesCache?.pages ?? null)
-  const [spaces, setSpaces] = useState<Space[] | null>(() => readListCache<Space>(spacesCacheKey(user.id)))
+  const [spaces, setSpaces] = useState<Space[] | null>(() => readSpaces(user.id))
   // hydrated：首次 refresh() 两个 GET 都成功后置 true（之后重复置位无害）。置位前 Home 不跳页
   const [hydrated, setHydrated] = useState(false)
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null)
@@ -274,12 +275,14 @@ function Shell({ user }: { user: User }) {
   }, [user.id])
   // 时区：定时器按用户的墙上时间算，服务端只能从浏览器知道（变了才报）
   useEffect(() => reportTimeZone(user.id), [user.id])
-  // 登录几秒后、浏览器空闲时预取命令面板与项目面板的本体（平时按需加载）：第一次 ⌘K / 打开项目面板不用等下载
+  // 登录几秒后、浏览器空闲时预取命令面板、项目面板、设置的本体（平时按需加载）：第一次打开不用等下载；顺便收拾旧版留下的本机库
   useEffect(() => {
     let idle = 0
     const go = (): void => {
       preloadPalette()
       preloadProjectPanel()
+      preloadSettings()
+      claimUnownedPages().catch((err: unknown) => console.error('claim old pages:', err))
     }
     const t = setTimeout(() => {
       if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(go, { timeout: 5000 })
@@ -430,14 +433,6 @@ function Shell({ user }: { user: User }) {
   const settle = useCallback(() => {
     if (loaded.current.pages && loaded.current.spaces) setHydrated(true)
   }, [])
-  // 写失败只记录：隐私模式/quota 满时 setItem 会抛，不能让它中断 settle，否则 hydrated 永远 false，Home 永不跳页
-  const writeCache = useCallback((key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value)
-    } catch (err: unknown) {
-      console.error('list cache write failed:', err)
-    }
-  }, [])
   const [syncer] = useState(() =>
     createPageSyncer({
       cache: pagesCache,
@@ -461,12 +456,12 @@ function Shell({ user }: { user: User }) {
       .listSpaces()
       .then((list) => {
         setSpaces(list)
-        writeCache(spacesCacheKey(user.id), JSON.stringify(list))
+        storeSpaces(user.id, list)
         loaded.current.spaces = true
         settle()
       })
       .catch(console.error)
-  }, [user.id, syncer, settle, writeCache])
+  }, [user.id, syncer, settle])
 
   // 标题即时上树：编辑器标题 fragment 一变就乐观改 pages，侧栏当次输入即变。
   // 库写回仍由编辑器内 500ms 防抖 REST + 广播 refresh 校准，这里纯本地。同值不产生新数组（少一次全树重渲染）
@@ -574,7 +569,14 @@ function Shell({ user }: { user: User }) {
   }, [location.pathname, pages, user.id])
 
   // 打开的是首页：回到上次停的地址（只这一次：之后到首页是切空间、删了页，该看那个空间的页）
-  const [resume] = useState(() => ({ route: location.pathname === '/' ? lastRoute(user.id) : null }))
+  const [resume] = useState((): Resume => ({ route: location.pathname === '/' ? lastRoute(user.id) : null, unsure: null }))
+  // 按本机存的列表回去的那一页，核对完发现已经没了：退回首页，落到这个空间该看的那一页
+  useLayoutEffect(() => {
+    if (!hydrated || !resume.unsure) return
+    const id = resume.unsure
+    resume.unsure = null
+    if (location.pathname === `/page/${id}` && !pages?.some((p) => p.id === id)) navigate('/', { replace: true })
+  }, [hydrated])
   useEffect(() => rememberRoute(user.id, location.pathname), [user.id, location.pathname])
 
   // 打开了某个对话页 = 它在收件箱里「做完待你看」的回合看过了
@@ -756,6 +758,9 @@ function PageRoute({
   )
 }
 
+/** 打开首页时要回到的上次的地址（route，用掉就清）；unsure = 按本机存的列表先进去、还等服务端核对的那一页 */
+type Resume = { route: string | null; unsure: string | null }
+
 /** 根路径：回到所选空间上次看的页，没有就是侧栏里的第一页（last-place.ts）；该空间没有页面就显示空提示，不自动建页
  *  （新空间默认没有页面和目录树，由用户显式建：侧栏空态「新建页面」或页面树 ＋）。 */
 function Home({
@@ -770,8 +775,7 @@ function Home({
   spaces: Space[] | null
   selectedSpaceId: string | null
   userId: string
-  /** 这次打开网站要先回到的地址，用掉就清 */
-  resume: { route: string | null }
+  resume: Resume
   /** 列表缓存已被首个 GET 校准。置位前播种数据只喂展示：不跳页、不自动建页，
    *  避免陈旧缓存触发建页或跳进已删页 */
   hydrated: boolean
@@ -795,6 +799,15 @@ function Home({
 
   useEffect(() => {
     if (waitingSpaceQuery) resume.route = null // 点名要去某个空间，就不回上次的地址
+    // 回上次的地址不用等服务端：本机存的列表里有这一页就先进去，核对完没了再退出来（Shell）
+    const back = resume.route
+    const backId = back?.match(/^\/page\/([\w-]+)$/)?.[1]
+    if (back && (!backId || pages?.some((p) => p.id === backId))) {
+      resume.route = null
+      if (backId && !hydrated) resume.unsure = backId
+      navigating.current = true
+      return navigate(back, { replace: true })
+    }
     // 等就绪再动作：spaces 未到时目标空间还是 null，会跳错空间；hydrated 前播种列表
     // 未经服务端校准，跳页/建页决策不能吃陈旧缓存（跳进已删页、陈旧空空间误建页）
     if (
@@ -806,13 +819,7 @@ function Home({
       navigating.current
     )
       return
-    const back = resume.route
     resume.route = null
-    const backId = back?.match(/^\/page\/([\w-]+)$/)?.[1]
-    if (back && (!backId || pages.some((p) => p.id === backId))) {
-      navigating.current = true
-      return navigate(back, { replace: true })
-    }
     if (emptyForViewer) return
     navigating.current = true
     // 空空间不建页：保持空提示，跳页由用户在侧栏空态/页面树 ＋ 显式发起
