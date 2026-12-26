@@ -102,7 +102,7 @@ export function importRoutes(
       for (const path of r.assets) {
         const f = byPath.get(path)
         if (uploaded.has(path) || !f || f.data.length > MAX_ASSET) continue
-        uploaded.set(path, await storeFile(pool, f.data, baseName(path), mimeOf(path), onStored))
+        uploaded.set(path, await storeFile(pool, user.id, f.data, baseName(path), mimeOf(path), onStored))
       }
     }
     const filesByUrl = new Map([...uploaded.values()].map((s) => [s.url, { name: s.name, size: s.size }]))

@@ -111,6 +111,8 @@ ALTER TABLE pages ADD COLUMN IF NOT EXISTS published BOOLEAN NOT NULL DEFAULT fa
 -- 存量行 NULL 不回填(永不命中,重传多落一份属可接受);无唯一约束,并发双传双双落盘无害
 ALTER TABLE files ADD COLUMN IF NOT EXISTS content_hash TEXT;
 CREATE INDEX IF NOT EXISTS idx_files_content_hash ON files (content_hash);
+-- 谁传的：只给出了事往回查用，不参与权限（文件按 id 就能取）。之前传的查不出来，留空
+ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL;
 -- 版本检查点(快照永不删除):is_base = 该行 data 是全量 state,物化与流水可以从这行起 apply;
 -- 每页首行必为 base,此后每 CHECKPOINT_EVERY 行一个(见 collab.ts),其余行仍是相对上一条的增量。
 -- 历史上被裁剪逻辑改写成全量的行无法事后识别,保持 false 当增量 apply(幂等无害)

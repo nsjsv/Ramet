@@ -138,7 +138,7 @@ export function filesRoutes(pool: Pool, imgbed: ImgbedSync) {
     const body = await c.req.parseBody()
     const file = body['file']
     if (!(file instanceof File)) return c.json({ error: 'file required' }, 400)
-    const stored = await storeFile(pool, Buffer.from(await file.arrayBuffer()), file.name, file.type, (id) => imgbed.enqueue(id))
+    const stored = await storeFile(pool, c.get('user').id, Buffer.from(await file.arrayBuffer()), file.name, file.type, (id) => imgbed.enqueue(id))
     return c.json(stored, 201)
   })
 

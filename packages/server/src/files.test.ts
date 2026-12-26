@@ -267,6 +267,9 @@ test('内容相同、名字不同:各存一份,不把先传的人起的文件名
   expect(b.name).toBe('附件.txt')
   expect(b.id).not.toBe(a.id)
   expect((await fetch(`${base}${b.url}`)).headers.get('content-disposition')).toContain(encodeURIComponent('附件.txt'))
+  // 谁传的记在库里：出了事能往回查
+  const by = await pool.query<{ username: string }>('SELECT u.username FROM files f JOIN users u ON u.id = f.uploaded_by WHERE f.id = $1', [b.id])
+  expect(by.rows).toEqual([{ username: 'bob' }])
 })
 
 // ---------- 别人传上来的东西不能在本站的域名下跑 ----------

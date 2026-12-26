@@ -263,7 +263,9 @@ test('断路器：图床连续 3 次探测失败后全部本地出，恢复后�
 test('补传扫描：没走上传入队的存量图片（含已生成的头像图标）被补齐', async () => {
   // 直接落库、不传 onStored = 存量老文件
   const data = await png(50)
-  const { id } = await storeFile(pool, data, 'old.png', 'image/png')
+  await loginNew('alice')
+  const by = (await pool.query<{ id: string }>('SELECT id FROM users')).rows[0]!.id
+  const { id } = await storeFile(pool, by, data, 'old.png', 'image/png')
   const icon = await sharp(data).resize(160, 160).webp().toBuffer()
   await writeFile(variantPath(id, 'icon'), icon)
   await pool.query('INSERT INTO users (id, username, password, role, avatar_file_id) VALUES ($1, $2, $3, $4, $5)', [

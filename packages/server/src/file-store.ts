@@ -12,7 +12,7 @@ import { variantPath } from './uploads.js'
 const DISPLAY_MAX_EDGE = 1600
 const DISPLAY_QUALITY = 80
 
-const INSERT_FILE = 'INSERT INTO files (id, name, mime, size, content_hash) VALUES ($1, $2, $3, $4, $5)'
+const INSERT_FILE = 'INSERT INTO files (id, name, mime, size, content_hash, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6)'
 // 查重命中取 size 也在内:响应形态要求原样回传已有行全部字段
 const SELECT_FILE_BY_HASH = 'SELECT id, name, mime, size FROM files WHERE content_hash = $1 AND name = $2 AND mime = $3 LIMIT 1'
 
@@ -22,8 +22,8 @@ function stored(row: { id: string; name: string; mime: string; size: number }): 
   return { id: row.id, url: `/api/files/${row.id}`, display: `/api/files/${row.id}/display`, name: row.name, mime: row.mime, size: row.size }
 }
 
-/** onStored：新落了一行（查重命中不算）时回调，图床镜像据此入队（imgbed-sync.ts）；不阻塞、不抛给调用方 */
-export async function storeFile(pool: Pool, data: Buffer, name: string, mime: string, onStored?: (id: string) => void): Promise<StoredFile> {
+/** by：传的人。onStored：新落了一行（查重命中不算）时回调，图床镜像据此入队（imgbed-sync.ts）；不阻塞、不抛给调用方 */
+export async function storeFile(pool: Pool, by: string, data: Buffer, name: string, mime: string, onStored?: (id: string) => void): Promise<StoredFile> {
   // 查重:同 hash 静默复用已有行;NULL 永不相等:存量老行(未回填 hash)永不命中,重传多落一份属可接受
   const contentHash = createHash('sha256').update(data).digest('hex')
   const dup = (await pool.query<{ id: string; name: string; mime: string; size: number }>(SELECT_FILE_BY_HASH, [contentHash, name, mime])).rows[0]
@@ -43,7 +43,7 @@ export async function storeFile(pool: Pool, data: Buffer, name: string, mime: st
       // fallthrough:无 display 版,前端退原图
     }
   }
-  await pool.query(INSERT_FILE, [id, name, mime, data.length, contentHash])
+  await pool.query(INSERT_FILE, [id, name, mime, data.length, contentHash, by])
   onStored?.(id)
   return stored({ id, name, mime, size: data.length })
 }
