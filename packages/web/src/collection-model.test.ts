@@ -310,16 +310,19 @@ describe('readValue：唯一解读入口', () => {
   test('单选 / 状态：选项还在才读得出；选项删了读成空', () => {
     expect(readValue(prop('select', { options: OPTIONS }), 'oa')).toBe('oa')
     expect(readValue(prop('select', { options: OPTIONS }), 'gone')).toBeUndefined()
-    expect(readValue(prop('select', { options: OPTIONS }), ['oa'])).toBeUndefined()
+    // 从多选改过来的旧值：第一个还在的选项
+    expect(readValue(prop('select', { options: OPTIONS }), ['gone', 'ob', 'oa'])).toBe('ob')
+    expect(readValue(prop('select', { options: OPTIONS }), ['gone'])).toBeUndefined()
     expect(readValue(prop('status', { options: STATUS_OPTIONS }), 'sd')).toBe('sd')
   })
 
-  test('多选：只滤掉已删的项并去重，剩下为空才是空；单个字符串不是多选的形状', () => {
+  test('多选：只滤掉已删的项并去重，剩下为空才是空；从单选改过来的旧值 = 那一个', () => {
     const multi = prop('multi_select', { options: OPTIONS })
     expect(readValue(multi, ['ob', 'gone', 'oa', 'ob', 7])).toEqual(['ob', 'oa'])
     expect(readValue(multi, ['gone'])).toBeUndefined()
     expect(readValue(multi, [])).toBeUndefined()
-    expect(readValue(multi, 'oa')).toBeUndefined()
+    expect(readValue(multi, 'oa')).toEqual(['oa'])
+    expect(readValue(multi, 'gone')).toBeUndefined()
   })
 
   test('人员：去重的用户 id 列表（成员资格不在这里判，界面再按成员表显示）', () => {

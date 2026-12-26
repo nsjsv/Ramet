@@ -757,9 +757,11 @@ export function readValue(prop: CollectionProp, raw: unknown): PropValue | undef
       return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
     case 'select':
     case 'status':
-      return typeof raw === 'string' && findOption(prop, raw) ? raw : undefined
+      // 从多选改过来的：第一个还在的选项
+      return (typeof raw === 'string' ? [raw] : stringList(raw))?.find((id) => findOption(prop, id))
     case 'multi_select': {
-      const ids = stringList(raw)?.filter((id) => findOption(prop, id))
+      // 从单选、状态改过来的：就那一个
+      const ids = (typeof raw === 'string' ? [raw] : stringList(raw))?.filter((id) => findOption(prop, id))
       return ids?.length ? ids.slice(0, LIST_MAX) : undefined
     }
     case 'person': {
