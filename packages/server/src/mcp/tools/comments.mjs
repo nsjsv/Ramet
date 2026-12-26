@@ -1,7 +1,7 @@
 // ---------- Genet 以用户的名义回复评论：reply_comment ----------
 // 只给 Genet（中心按凭证决定，见 /api/ramet/tools）。每次都先在对话里弹审批卡，把要发的原文给用户看，用户点「发送」才以他的名义发出去
 // （routes/comment-reply.ts）。用户没同意就没发。例外：用户在这个串里 @Genet 叫过它，回这一次直接发出。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 export const tools = [
   {
@@ -20,7 +20,7 @@ export const tools = [
         required: ['thread', 'body'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/comments/reply', { method: 'POST', body: { thread: String(args.thread ?? ''), body: String(args.body ?? '') } })
       const no = declined(r)
       if (no) return no

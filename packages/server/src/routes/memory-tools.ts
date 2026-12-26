@@ -10,6 +10,7 @@
 import type { Context, Hono } from 'hono'
 import type { Pool } from 'pg'
 import { genetOwnerOf, isAssistantId } from '../agents/assistant-agent.js'
+import type { SpaceScope } from '../page-visibility.js'
 import type { OwnApprovals } from '../agents/own-approvals.js'
 import { renderSpaceBlock, spaceContext } from '../agents/space-context.js'
 import { addMemory, checkMemory } from '../memories.js'
@@ -24,7 +25,7 @@ type PageRow = { id: string; space_id: string | null }
 export type MemoryToolDeps = {
   pool: Pool
   granted: (c: Context) => Promise<Granted | null>
-  writablePage: (user: Granted['user'], id: string, space?: string) => Promise<{ page: PageRow } | { status: 403 | 404; error: string }>
+  writablePage: (user: Granted['user'], id: string, scope?: SpaceScope) => Promise<{ page: PageRow } | { status: 403 | 404; error: string }>
   approvals: () => OwnApprovals
   notifyMemories?: () => void
 }

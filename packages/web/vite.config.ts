@@ -91,6 +91,9 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:3789',
+      // 外部 AI 的 MCP 与授权元数据（server mcp-connect/）：dev 下填 http://localhost:5173/mcp，授权页才落在前端
+      '/mcp': 'http://localhost:3789',
+      '/.well-known': 'http://localhost:3789',
       '/collab': { target: 'ws://localhost:3789', ws: true },
       // 网页终端（server routes/pty-socket.ts）：WebSocket
       '/term': { target: 'ws://localhost:3789', ws: true },

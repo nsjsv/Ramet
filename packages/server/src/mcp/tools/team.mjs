@@ -3,7 +3,7 @@
 //   submit_plan  计划轮：把拆好的任务提交成一份草稿计划，用户在计划卡上确认后才开工；
 //   send_back    执行轮：交叉审查之后把某个任务打回给组员重做（同步等新结果，每个任务最多 2 次）。
 // 权限与约束全在中心端点，这里只带凭证、转述结果。
-import { call, failure, reply } from '../lib.mjs'
+import { failure, reply } from '../lib.mjs'
 
 export const tools = [
   {
@@ -38,7 +38,7 @@ export const tools = [
         required: ['title', 'tasks'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/team/plan', { method: 'POST', body: { title: args.title, tasks: args.tasks } })
       if (r.json?.error) return reply(`计划没有提交：${r.json.error}`, true)
       if (!r.ok || !r.json?.planId) return failure('提交计划失败', r)
@@ -64,7 +64,7 @@ export const tools = [
         required: ['taskId', 'feedback'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/team/send-back', { method: 'POST', body: { taskId: String(args.taskId ?? ''), feedback: String(args.feedback ?? '') } })
       if (!r.ok || !r.json) return failure('打回失败', r)
       const out = r.json

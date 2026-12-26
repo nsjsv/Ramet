@@ -92,6 +92,24 @@ export function publicAreaSql(p: string): string {
   return `${p}.private_owner IS NULL`
 }
 
+/** 收窄过的凭证够得着的范围：一个空间的公共区；privateOf 是谁，就再加上谁自己的私人区。
+ *  空间 AI 是团队共用的，没有 privateOf；外部 AI 的连接（mcp-connect）是某个人自己的，带着他 */
+export type SpaceScope = { space: string; privateOf: string | null }
+
+/** 只有公共区的范围 */
+export const publicOf = (space: string): SpaceScope => ({ space, privateOf: null })
+
+/** 这页在范围里。只管范围，看不看得见另由 pageVisibleSql 判 */
+export function scopeSql(p: string, space: string, privateOf: string): string {
+  return `(${p}.space_id = ${space} AND (${publicAreaSql(p)} OR ${p}.private_owner = ${privateOf}))`
+}
+
+const IN_SCOPE = `SELECT 1 FROM live_pages p WHERE p.id = $1 AND ${scopeSql('p', '$2', '$3')}`
+
+export async function pageInScope(pool: Pick<Pool, 'query'>, pageId: string, scope: SpaceScope): Promise<boolean> {
+  return ((await pool.query(IN_SCOPE, [pageId, scope.space, scope.privateOf])).rowCount ?? 0) > 0
+}
+
 const SELECT_ACCESS = `SELECT ${pageRoleSql('p', '$2')} AS role FROM live_pages p WHERE p.id = $1`
 // 按页面行判：回收站里的页（恢复、永久删除前）也要知道角色，所以查 pages 而不是 live_pages
 const SELECT_ROW_ROLE = `SELECT ${pageRoleSql('p', '$2')} AS role FROM pages p WHERE p.id = $1`

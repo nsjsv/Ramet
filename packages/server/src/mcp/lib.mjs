@@ -1,20 +1,17 @@
 // ---------- Ramet MCP 进程的公共部分（纯 JS，connector 那台机器只有 node）----------
 // 只有两个环境变量：中心地址与一把凭证（page-read.ts 签发，绑着哪一页上的哪个 agent）。
-// 工具按模块拆在 ./tools/*.mjs，每个模块导出 tools: [{ name, define(caps), run(args, caps) }]；
-// 入口 ramet.mjs 向中心问这把凭证能用哪些工具（GET /api/ramet/tools）再决定列出哪些。
+// 工具与分发见 server.mjs。
 
-export const url = process.env.RAMET_PAGE_URL
-export const token = process.env.RAMET_PAGE_TOKEN
+/** 经网络打中心，带上环境变量里的凭证 */
+export const overNetwork = (path, init = {}) =>
+  fetch(`${process.env.RAMET_PAGE_URL}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${process.env.RAMET_PAGE_TOKEN}` } })
 
-export const auth = () => ({ authorization: `Bearer ${token}` })
-
-/** 打中心的 JSON 端点。会等很久的端点（审批、叫别的 agent）中心会先发头、定时吐空白保活，
- *  所以统一按文本读完再 trim 解析 */
-export async function call(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`${url}${path}`, {
+/** 打中心的 JSON 端点。send = 请求怎么到中心：stdio 进程走网络（overNetwork），中心自己的 /mcp 直接进路由。
+ *  会等很久的端点（审批、叫别的 agent）中心会先发头、定时吐空白保活，所以统一按文本读完再 trim 解析 */
+export const callVia = (send) => async (path, { method = 'GET', body } = {}) => {
+  const res = await send(path, {
     method,
-    headers: { ...auth(), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   })
   const raw = (await res.text()).trim()
   let json = null
@@ -43,6 +40,6 @@ export const failure = (what, r) => reply(`${what}：${r.json?.error ?? r.json?.
 
 /** 取中心的二进制端点（skill 文件），返回字节，不走 JSON 解析 */
 export async function download(path) {
-  const res = await fetch(`${url}${path}`, { headers: auth() })
+  const res = await overNetwork(path)
   return { status: res.status, ok: res.ok, data: Buffer.from(await res.arrayBuffer()) }
 }

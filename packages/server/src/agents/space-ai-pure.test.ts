@@ -38,8 +38,8 @@ describe('凭证白名单', () => {
 
 describe('工具清单与凭证上下文', () => {
   it('读写全有 / 只读只有读的；有 skill 才列 use_skill', () => {
-    expect(spaceTools(false, false)).toEqual(['read_page', 'read_image', 'read_collection', 'search_pages', 'edit_page', 'set_props', 'create_collection', 'edit_collection', 'create_page', 'move_page', 'rename_page', 'trash_page', 'propose_memory'])
-    expect(spaceTools(true, true)).toEqual(['read_page', 'read_image', 'read_collection', 'search_pages', 'use_skill'])
+    expect(spaceTools({ pageId: 'p' }, false)).toEqual(['read_page', 'read_image', 'read_collection', 'search_pages', 'edit_page', 'set_props', 'create_collection', 'edit_collection', 'create_page', 'move_page', 'rename_page', 'trash_page', 'propose_memory'])
+    expect(spaceTools({ pageId: 'p', readOnly: true }, true)).toEqual(['read_page', 'read_image', 'read_collection', 'search_pages', 'use_skill'])
   })
 
   it('空间 AI 的凭证带空间、不能叫人；别的 agent 同原来', () => {

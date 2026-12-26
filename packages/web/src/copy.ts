@@ -3,6 +3,7 @@
  * 已迁入：外壳（侧栏、页面树 / 目录树、空间切换）、页面顶栏与分享、编辑方式、公开页，其余界面的串逐步迁入。
  * 收件箱的串在 inbox/inbox-copy.ts（并进 COPY.inbox；单独成文件是为了本文件不超过 800 行），
  * 公共记忆在 memory/memory-copy.ts，带队在 team/team-copy.ts，工具档位在 editor/tools-copy.ts，集合在 collection/collection-copy.ts，评论在 comments/comments-copy.ts，Genet 浮窗在 assistant/assistant-copy.ts，空间 AI 在 assistant/space-ai-copy.ts，AI 页在 ai/ai-copy.ts，组件库的确认框 / Toast 在 ui/ui-copy.ts（同理）。 */
+import { MCP_CONNECT_COPY } from './mcp-connect/copy'
 import { CONNECT_COPY, CONNECTORS_COPY } from './connector-copy'
 import { INBOX_COPY } from './inbox/inbox-copy'
 import { SHARING_COPY } from './share/share-copy'
@@ -604,6 +605,7 @@ export const COPY = {
   },
   connectors: CONNECTORS_COPY,
   connect: CONNECT_COPY,
+  mcpConnect: MCP_CONNECT_COPY,
   /** ⌘J：单次调用，不开会话、不进对话；模型连接是用户自己的（key 自己填，站点不提供） */
   quick: {
     /** 选区菜单里的入口按钮 */

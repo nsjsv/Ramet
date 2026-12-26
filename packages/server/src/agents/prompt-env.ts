@@ -20,11 +20,12 @@ import { createHash } from 'node:crypto'
 import * as Y from 'yjs'
 import type { Pool } from 'pg'
 import { loadDocForRead, pageAccess } from '../collab.js'
+import { pageInScope, publicOf } from '../page-visibility.js'
 import { pageMemory } from './space-context.js'
 import type { AtomText } from '../updates.js'
 import { stepLine } from './doc.js'
 import { nestedAtoms, resolveRefs } from './refs.js'
-import { pageInSpace, spaceOverview } from './space-ai.js'
+import { spaceOverview } from './space-ai.js'
 import type { ToolProfile } from './tool-profile.js'
 
 export type PromptEnv = {
@@ -123,12 +124,12 @@ export async function resolvePromptEnv(
   scope?: PromptScope,
 ): Promise<PromptEnv> {
   if (tools === 'none') return { atoms: nestedAtoms, process: () => undefined, memory: '', tools }
-  const inScope = scope ? (id: string) => pageInSpace(pool, id, scope.space) : undefined
+  const inScope = scope ? (id: string) => pageInScope(pool, id, publicOf(scope.space)) : undefined
   const [atoms, pageMem, speaker, overview] = await Promise.all([
     resolveRefs(pool, user, fragment, getLiveDoc, inScope),
     pageMemory(pool, pageId),
     scope ? speakersOf(pool, fragment) : undefined,
-    scope ? spaceOverview(pool, scope.space) : undefined,
+    scope ? spaceOverview(pool, publicOf(scope.space)) : undefined,
   ])
   // 空间 AI：空间概览跟在记忆后面，同记忆一样只在新建会话时带
   const memory = overview ? [pageMem, overview].filter(Boolean).join('\n\n') : pageMem

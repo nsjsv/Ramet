@@ -8,6 +8,7 @@ import Modal from './ui/Modal'
 import { QuickAiPane } from './QuickAiPane'
 import { MyUsagePane } from './usage/UsageView'
 import SpaceSettings from './SpaceSettings'
+import { McpConnectionsPane } from './mcp-connect/McpConnectionsPane'
 import { ConnectorsPane } from './ConnectorsPane'
 import { AccountPane, AgentPane, AppearancePane, EditorPane, ShortcutsPane } from './settings-panes'
 import { onOpenSettings } from './settings-bus'
@@ -15,7 +16,7 @@ import { onOpenSettings } from './settings-bus'
 /* ---------- 主设置弹窗 ----------
  * 入口：侧栏底部「空间切换」右边的 ⚙（常驻）。左侧分组导航（带图标），右侧标题 + 说明 + 卡片式设置行：
  *   个人   账户（头像 / 修改密码 / 登出）· 外观（明暗）· 编辑器（编辑方式 / 新页面默认打开方式）· 默认 Agent
- *          · ⌘J（⌘J 用的模型连接）
+ *          · ⌘J（⌘J 用的模型连接）· AI 连接（授权登录进来的外部 AI）
  *   空间   成员与空间（成员 / 邀请 / 改名 / 退出 / 删除）· 连接器（本地 connector 配对 / 列表 / 撤销）
  *          · 机器（谁能用接入的机器：授权 / 申请 / 使用记录）
  * 空间组：无选中空间时不出现；连接器是写入口，只读成员不出现（成员能接入自己的机器，批准要空间所有者）；
@@ -23,7 +24,7 @@ import { onOpenSettings } from './settings-bus'
  * 权限只在分页可见性上表达；各分页内容自己管自己的动作权限。外壳是 Modal（portal 到 body，见 ui/Modal.tsx）。
  * 卡片 / 行 / 开关等原语在 ui/form-kit.tsx，各分页在 settings-panes.tsx 与 SpaceSettings.tsx。 */
 
-type TabId = 'account' | 'appearance' | 'editor' | 'keys' | 'notify' | 'agent' | 'quick' | 'usage' | 'space' | 'connectors' | 'machines'
+type TabId = 'account' | 'appearance' | 'editor' | 'keys' | 'notify' | 'agent' | 'quick' | 'ai' | 'usage' | 'space' | 'connectors' | 'machines'
 
 const TABS: Record<TabId, { label: string; icon: IconName; desc: string }> = {
   account: { label: '账户', icon: 'user', desc: '头像、密码与登录' },
@@ -33,6 +34,7 @@ const TABS: Record<TabId, { label: string; icon: IconName; desc: string }> = {
   notify: { label: COPY.notify.tab, icon: 'bell', desc: COPY.notify.tabDesc },
   agent: { label: '默认 Agent', icon: 'bot', desc: '聊天输入框与 /命令 默认使用的 agent' },
   quick: { label: COPY.quickSettings.tab, icon: 'genet', desc: COPY.quickSettings.desc },
+  ai: { label: COPY.mcpConnect.tab, icon: 'external', desc: COPY.mcpConnect.tabDesc },
   usage: { label: COPY.usage.tab, icon: 'sigma', desc: COPY.usage.tabDesc },
   space: { label: '成员与空间', icon: 'users', desc: '成员、邀请链接与空间管理' },
   connectors: { label: '连接器', icon: 'plug', desc: '让 agent 跑在你自己的机器上，经出站连接接到这里' },
@@ -68,7 +70,7 @@ export default function SettingsModal({
   const canSpace = space !== null
   // 连接器是写入口（配对 / 撤销）：只读成员 / 无空间都不出现
   const canConnectors = canSpace && space.my_role !== 'viewer'
-  const personal: TabId[] = ['account', 'appearance', 'editor', 'keys', 'notify', 'agent', 'quick', 'usage']
+  const personal: TabId[] = ['account', 'appearance', 'editor', 'keys', 'notify', 'agent', 'quick', 'ai', 'usage']
   const spaceTabs: TabId[] = canSpace ? ['space', ...(canConnectors ? (['connectors'] as const) : []), 'machines'] : []
   const [tab, setTab] = useState<TabId>(initialTab ?? 'account')
   // 弹窗开着时也认「去设置」（空间 AI 卡里没有连接时跳去 Genet 分页）：initialTab 只在打开那一下生效
@@ -123,6 +125,7 @@ export default function SettingsModal({
           {active === 'notify' && <NotifyPane onNavigate={onClose} />}
           {active === 'agent' && <AgentPane />}
           {active === 'quick' && <QuickAiPane />}
+          {active === 'ai' && <McpConnectionsPane />}
           {active === 'usage' && <MyUsagePane />}
           {active === 'space' && space && (
             <SpaceSettings space={space} user={user} onClose={onClose} onChanged={onChanged} onSpaceGone={onSpaceGone} />

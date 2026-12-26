@@ -1,6 +1,6 @@
 // ---------- 页面内容：read_page / edit_page ----------
 // 读走「能看见」，写走「能改」，权限判定全在中心端点（page-read.ts / page-write.ts），这里只带凭证。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 /** 中心返回的 JSON → MCP 文本内容（页面按行读取的契约见 page-read.ts） */
 function render(body, blockId, pageId) {
@@ -25,7 +25,7 @@ function target(pageId, blockId) {
   return { pageId: m[1], blockId: blockId || m[2] || undefined }
 }
 
-async function readPage(args) {
+async function readPage(args, { call }) {
   const { pageId, blockId } = target(String(args.pageId ?? ''), typeof args.blockId === 'string' ? args.blockId : undefined)
   const q = new URLSearchParams()
   if (typeof args.offset === 'number') q.set('offset', String(args.offset))
@@ -40,7 +40,7 @@ async function readPage(args) {
   return reply(render(r.json, blockId, pageId))
 }
 
-async function editPage({ pageId, ops }) {
+async function editPage({ pageId, ops }, { call }) {
   const r = await call(`/api/pages/${encodeURIComponent(pageId)}/edit`, { method: 'POST', body: { ops } })
   // 404 / 403 / 400：页面不存在 / 不能改 / ops 不合法；中心失败时文档没被碰过（见 page-write.ts）
   if (declined(r)) return declined(r)
@@ -102,6 +102,6 @@ export const tools = [
         required: ['pageId', 'ops'],
       },
     }),
-    run: (args) => editPage({ pageId: String(args.pageId ?? ''), ops: args.ops ?? [] }),
+    run: (args, api) => editPage({ pageId: String(args.pageId ?? ''), ops: args.ops ?? [] }, api),
   },
 ]

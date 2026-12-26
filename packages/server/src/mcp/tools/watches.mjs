@@ -2,7 +2,7 @@
 // 只给 Genet（中心按凭证决定，见 /api/ramet/tools）。盯好就生效（读到外来事件之后、用户亲自说话之前例外，先问用户）：
 // 别人改了那一页（可连子页）、停手满设定的时长后，中心在这个对话里写一条「[Ramet 自动化」开头的通知，带改动摘要，叫你按 instruction 处理
 // （routes/watch-tools.ts、triggers/sources/page-watch.ts）。用户自己改的不算。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 const RESULT = { delivered: '送达', skipped: '跳过', failed: '失败', queued: '排队中', pending: '处理中' }
 
@@ -38,7 +38,7 @@ export const tools = [
         required: ['page'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const body = {
         page: String(args.page ?? ''),
         ...(args.subtree !== undefined ? { subtree: args.subtree } : {}),
@@ -58,7 +58,7 @@ export const tools = [
       description: '列出用户盯着的页：id、范围、静默时长、是否攒着改动、最近一次的结果。不盯之前先用它找 id。',
       inputSchema: { type: 'object', properties: {} },
     }),
-    run: async () => {
+    run: async (_args, { call }) => {
       const r = await call('/api/ramet/watches')
       if (!r.ok || !Array.isArray(r.json?.watches)) return failure('列不出盯着的页', r)
       const { watches } = r.json
@@ -73,7 +73,7 @@ export const tools = [
       description: '不盯了：删掉一条盯页面的规则（之后那里再改也不通知）。',
       inputSchema: { type: 'object', properties: { id: { type: 'string', description: '规则 id（list_watches / watch_page 返回的）' } }, required: ['id'] },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call(`/api/ramet/watches/${encodeURIComponent(String(args.id ?? ''))}`, { method: 'DELETE' })
       if (declined(r)) return declined(r)
       if (broken(r) || !r.json.ok) return failure('没能取消', r)

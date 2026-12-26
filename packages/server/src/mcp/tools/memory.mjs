@@ -2,7 +2,7 @@
 // 空间公共记忆是这个空间里所有 agent 共享、每轮开跑时全部带上的上下文；个人记忆只有用户本人看得到、只给 Genet。
 // agent 不能直接写：这里把一条建议交给中心，中心在当前页弹出「记住这条？」让用户确认（没有超时），点「记住」才落库；点「不用」或这一轮被停止就不写。
 // 记到哪由中心按页面定（Genet 页 / 任务页 = 个人记忆，别的页 = 页面所在空间）；Genet 能用 space 指定一个空间（工具清单里有 read_space 的就是它）。
-import { call, failure, reply } from '../lib.mjs'
+import { failure, reply } from '../lib.mjs'
 
 /** 这把凭证是 Genet 的：它的工具清单里才有 read_space（中心按凭证决定） */
 const genet = (caps) => Array.isArray(caps?.tools) && caps.tools.includes('read_space')
@@ -29,7 +29,7 @@ export const tools = [
         required: ['text'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const space = typeof args.space === 'string' ? args.space.replace(/^space:/, '').trim() : ''
       const r = await call('/api/ramet/memories/propose', { method: 'POST', body: { text: String(args.text ?? ''), ...(space ? { space } : {}) } })
       if (r.json?.declined) return reply('用户没有同意记下这条（或这一轮被停止了），没有写入。不要再次提议同一条。')

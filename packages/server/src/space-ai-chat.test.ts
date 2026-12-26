@@ -9,6 +9,7 @@ import { ensureSpaceAiChat } from './agents/space-ai-chat.js'
 import { OVERVIEW_MAX, resolveSpaceAi, SPACE_AI_ID, spaceOverview } from './agents/space-ai.js'
 import { resolvePromptEnv } from './agents/prompt-env.js'
 import { mintPageToken } from './page-read.js'
+import { publicOf } from './page-visibility.js'
 import { assistantSecret, base, insertUser, login, pool, postJson } from './agents/test-kit.js'
 
 type Person = { id: string; cookie: string }
@@ -104,7 +105,7 @@ describe('空间概览', () => {
     const w = await world()
     for (let i = 0; i < OVERVIEW_MAX + 2; i++) await postJson('/api/pages', w.alice.cookie, { space_id: w.space, title: `页 ${i}` })
     await postJson('/api/pages', w.alice.cookie, { space_id: w.space, private: true, title: '私人笔记' })
-    const text = await spaceOverview(pool, w.space)
+    const text = await spaceOverview(pool, publicOf(w.space))
     expect(text.startsWith('这个空间：「研发组」\n顶层页面：\n- 页 0（page:')).toBe(true)
     expect(text).toContain('…另有 2 个')
     expect(text).not.toContain('私人笔记')

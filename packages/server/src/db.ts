@@ -4,6 +4,7 @@ import { COLLECTION_NUMBERS_DDL } from './collections/schema.js'
 import { ASSISTANT_DDL } from './agents/drivers/assistant/schema.js'
 import { AI_USAGE_DDL } from './ai-usage-schema.js'
 import { TRIGGERS_DDL } from './triggers/schema.js'
+import { MCP_CONNECT_DDL } from './mcp-connect/schema.js'
 import { PUSH_DDL } from './push/schema.js'
 import { PAGE_AREA_COLUMN_DDL, PAGE_AREA_MIGRATION, PAGE_AREA_TRIGGERS_DDL } from './page-area-schema.js'
 import { PAGE_CHANGES_DDL } from './page-changes-schema.js'
@@ -606,6 +607,7 @@ ${AI_USAGE_DDL}
 ALTER TABLE send_queue ADD COLUMN IF NOT EXISTS ctx TEXT NOT NULL DEFAULT '';
 ${TRIGGERS_DDL}
 ${PUSH_DDL}
+${MCP_CONNECT_DDL}
 `
 
 // 存量数据迁移(幂等,可重复执行):

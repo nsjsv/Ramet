@@ -1,7 +1,7 @@
 // ---------- 跨空间：read_space（只给 Genet） ----------
 // Genet 跨用户所在的所有空间服务他一个人：用户此刻所在空间的约定（公共记忆 + skill 清单）中心会自动带上，
 // 别的空间只在空间清单里；要去那里干活、记那里的约定之前，用这个工具取一次。不是成员的空间读不到。
-import { call, failure, reply } from '../lib.mjs'
+import { failure, reply } from '../lib.mjs'
 
 export const tools = [
   {
@@ -18,7 +18,7 @@ export const tools = [
         required: ['space'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const space = String(args.space ?? '').replace(/^space:/, '').trim()
       if (!space) return reply('请给出空间 id。', true)
       const r = await call(`/api/ramet/spaces/${encodeURIComponent(space)}/context`)

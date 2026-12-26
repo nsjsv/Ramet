@@ -5,7 +5,8 @@
 //   空间 AI 的范围只到公共区；agent 不指定位置时建进发起人的私人区；Genet 页是私人的；顶层排序不碰别人的私人页。
 import { describe, expect, it } from 'vitest'
 import { ensureAssistantPage } from './agents/assistant-agent.js'
-import { SPACE_AI_ID, pageInSpace } from './agents/space-ai.js'
+import { SPACE_AI_ID } from './agents/space-ai.js'
+import { pageInScope, publicOf } from './page-visibility.js'
 import { base, connectDoc, insertUser, login, pool, postJson, waitFor } from './agents/test-kit.js'
 import { CALL_PRIVATE } from './comments/space-ai-call.js'
 import { PRIVATE_ONLY_TOP, PRIVATIZE_FORBIDDEN, SKILL_NOT_PRIVATE } from './page-area.js'
@@ -214,8 +215,8 @@ describe('发布、回收站、目录树、删号', () => {
 describe('agent 与空间 AI', () => {
   it('空间 AI 的范围只到公共区：私人页读不到、搜不到、改不了', async () => {
     const w = await world()
-    expect(await pageInSpace(pool, w.secret, w.space)).toBe(false)
-    expect(await pageInSpace(pool, w.shared, w.space)).toBe(true)
+    expect(await pageInScope(pool, w.secret, publicOf(w.space))).toBe(false)
+    expect(await pageInScope(pool, w.shared, publicOf(w.space))).toBe(true)
     const token = mintPageToken(w.bob.id, SPACE_AI_ID, { pageId: w.shared, agentId: SPACE_AI_ID, canDispatch: false, space: w.space })
     const ai = (method: string, path: string, body?: unknown) =>
       fetch(`${base}${path}`, {
@@ -228,6 +229,11 @@ describe('agent 与空间 AI', () => {
     expect((await ai('POST', `/api/pages/${w.secret}/edit`, { ops: [{ op: 'replace', old: '', new: '写进去' }] })).status).toBe(404)
     const found = (await (await ai('POST', '/api/ramet/search', { query: '只给自己看' })).json()) as { results: Array<{ id: string }> }
     expect(found.results).toEqual([])
+    // 合集走另一套接口：他的私人合集同样 404
+    const secretCol = ((await (await postJson('/api/collections', w.bob.cookie, { space_id: w.space, title: '私人书单', private: true })).json()) as { id: string }).id
+    const sharedCol = ((await (await postJson('/api/collections', w.bob.cookie, { space_id: w.space, title: '公共书单' })).json()) as { id: string }).id
+    expect((await ai('GET', `/api/ramet/collections/${secretCol}`)).status).toBe(404)
+    expect((await ai('GET', `/api/ramet/collections/${sharedCol}`)).status).toBe(200)
   })
 
   it('评论里在私人页上叫空间 AI：直接失败，原因写明', async () => {

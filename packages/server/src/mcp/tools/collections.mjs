@@ -1,6 +1,6 @@
 // ---------- 合集：read_collection / set_props / create_collection / edit_collection（在合集里建行是 hub.mjs 的 create_page 带 props） ----------
 // 读走「能看见」、写走「能改」，权限判定与值的换算校验全在中心端点（routes/collection-tools.ts），这里只带凭证、把返回的结构排成文字。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 /** 正文里的记号可以原样当参数：`collection:<id>`（合集块）或 `page:<id>`（合集页本身），带 #块id 的只取页面部分 */
 function collectionIdOf(raw) {
@@ -87,7 +87,7 @@ export const tools = [
         required: ['collectionId'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = collectionIdOf(args.collectionId)
       if (!id) return reply('要给出合集 id（collection:<id>）。', true)
       const q = new URLSearchParams()
@@ -124,7 +124,7 @@ export const tools = [
         required: ['rowIds'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const rowIds = Array.isArray(args.rowIds) ? args.rowIds : typeof args.rowIds === 'string' ? [args.rowIds] : []
       const body = { rowIds, ...(args.props !== undefined ? { props: args.props } : {}), ...(typeof args.title === 'string' ? { title: args.title } : {}) }
       const r = await call('/api/ramet/rows/set', { method: 'POST', body })
@@ -152,7 +152,7 @@ export const tools = [
         required: ['title'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const body = { title: String(args.title ?? ''), ...(args.parentId ? { parentId: args.parentId } : {}), ...(args.ops !== undefined ? { ops: args.ops } : {}) }
       const r = await call('/api/ramet/collections', { method: 'POST', body })
       if (declined(r)) return declined(r)
@@ -174,7 +174,7 @@ export const tools = [
         required: ['collectionId', 'ops'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = collectionIdOf(args.collectionId)
       if (!id) return reply('要给出合集 id（collection:<id>）。', true)
       const r = await call(`/api/ramet/collections/${encodeURIComponent(id)}/schema`, { method: 'POST', body: { ops: args.ops } })

@@ -37,9 +37,10 @@ import { TeamToolError } from '../agents/team.js'
 import { TeamPlanError } from '../agents/team-plan.js'
 import { SubRunError } from '../agents/sub-run.js'
 import { createDocPage } from '../page-create.js'
-import { isMinimalGrant, narrowedGrant, pageGrantOf, type GrantCtx } from '../page-read.js'
+import { isMinimalGrant, narrowedGrant, pageGrantOf, scopeOf, type GrantCtx } from '../page-read.js'
+import { pageInScope, type SpaceScope } from '../page-visibility.js'
 import { MINIMAL_TOOLS } from '../agents/tool-profile.js'
-import { narrowedAllowed, pageInSpace, spaceTools } from '../agents/space-ai.js'
+import { narrowedAllowed, spaceTools } from '../agents/space-ai.js'
 import {
   SELECT,
   SET_PARENT,
@@ -187,39 +188,38 @@ export function rametToolRoutes(
 
   /** 空间 AI 的凭证碰到别的空间的页：与不存在同响应（其余凭证不收窄） */
   async function outsideSpace(g: Granted, pageId: string): Promise<boolean> {
-    return g.ctx.space !== undefined && !(await pageInSpace(pool, pageId, g.ctx.space))
+    const scope = scopeOf(g.ctx)
+    return scope !== undefined && !(await pageInScope(pool, pageId, scope))
   }
 
   /** 要等人批准的工具弹的卡：空间 AI 的只给叫它的人批（别的成员看得到这一页，但这是他叫的、按他的权限执行） */
   const onlyInvoker = (g: Granted): { only?: string } => (g.ctx.space ? { only: g.user.id } : {})
 
   /** 新建的页 / 合集放在哪：给了父页（可带 page: / collection: 记号）要存在、可写、在凭证的空间里；缺省 = 当前页下；
-   *  没绑页面 = 空间顶层（空间 AI 是它空间的公共区，其余是发起人自己那个空间的私人区：没说放哪的东西先只给他自己看）。
+   *  没绑页面 = 空间顶层（收窄过的凭证是它那个空间，其余是发起人的个人空间）。
    *  kind = 父页的种类（父页是合集时 create_page 建的是一行）；privateOwner = 顶层落点的区，有父页时跟父页 */
   async function placeFor(
     g: Granted,
     raw: unknown,
   ): Promise<{ parentId: string | null; spaceId: string; kind: string | null; privateOwner: string | null } | { status: 400 | 403 | 404 | 500; error: string }> {
     // 缺省放当前页下；空间 AI 在直接对话页（私人区）上时缺省放空间顶层：它建的东西是给空间的
-    const here = g.ctx.pageId && g.ctx.space && !(await pageInSpace(pool, g.ctx.pageId, g.ctx.space)) ? null : g.ctx.pageId
+    const here = g.ctx.pageId && (await outsideSpace(g, g.ctx.pageId)) ? null : g.ctx.pageId
     const parentId = typeof raw === 'string' && raw ? raw.replace(/^(collection|page):/, '') : here
     let spaceId: string
     let kind: string | null = null
     let privateOwner: string | null = null
     if (parentId) {
-      const parent = await writablePage(g.user, parentId, g.ctx.space)
+      const parent = await writablePage(g.user, parentId, scopeOf(g.ctx))
       if (!('page' in parent)) return parent
       if (!parent.page.space_id) return { status: 400, error: 'parent has no space' }
       spaceId = parent.page.space_id
       kind = parent.page.kind
-    } else if (g.ctx.space) {
-      // 空间 AI 没绑页面时建在它的空间顶层，不建到叫它的人的个人空间
-      spaceId = g.ctx.space
     } else {
+      // 收窄过的凭证建在它的空间顶层，不建到发起人的个人空间。协作空间放公共区，个人空间的东西都在他的私人区
       const personal = await myPersonalSpaceId(pool, g.user.id)
       if (!personal) return { status: 500, error: 'personal space unavailable' }
-      spaceId = personal
-      privateOwner = g.user.id
+      spaceId = g.ctx.space ?? personal
+      privateOwner = spaceId === personal ? g.user.id : null
     }
     if (!(await parentOk(pool, g.user, parentId, spaceId))) return { status: 400, error: 'parent not found' }
     return { parentId, spaceId, kind, privateOwner }
@@ -237,7 +237,7 @@ export function rametToolRoutes(
       if (!g) return null
       return {
         user: g.user,
-        ...(g.ctx.space ? { space: g.ctx.space } : {}),
+        scope: scopeOf(g.ctx),
         guard: (what: string, run: () => Promise<Outcome>) => guard(c, g, what, run),
         parent: async (raw: unknown) => {
           const place = await placeFor(g, raw)
@@ -265,11 +265,11 @@ export function rametToolRoutes(
 
   /** 页面闸门：存在 + 可见（不存在 / 非成员 / 不在空间 AI 凭证的空间里同响应 404）+ 可写（viewer 403）+ 不是访客（403：
    *  用户作为访客看到的页 AI 只能读，见 agents/guest-gate.ts） */
-  async function writablePage(user: Granted['user'], id: string, space?: string): Promise<{ page: PageRow } | { status: 403 | 404; error: string }> {
+  async function writablePage(user: Granted['user'], id: string, scope?: SpaceScope): Promise<{ page: PageRow } | { status: 403 | 404; error: string }> {
     const page = (await pool.query<PageRow>(SELECT, [id])).rows[0]
     const role = page ? await pageRole(pool, user, page) : null
-    // 空间 AI 的凭证只碰这个空间的公共区（私人页与不存在同一个 404）
-    if (!page || role === null || (space !== undefined && (page.space_id !== space || page.private_owner !== null))) return { status: 404, error: 'page not found' }
+    // 收窄过的凭证：范围外的页与不存在同一个 404
+    if (!page || role === null || (scope && !(await pageInScope(pool, id, scope)))) return { status: 404, error: 'page not found' }
     if (!writable(role)) return { status: 403, error: 'forbidden' }
     if (await isGuestOf(pool, user.id, id)) return { status: 403, error: GUEST_AI_READONLY }
     return { page }
@@ -291,7 +291,7 @@ export function rametToolRoutes(
     // 空间 AI：只有这个空间的读写工具（只读凭证只有读的），不列可叫的 agent
     if (g.ctx.space || g.ctx.readOnly) {
       const skills = await skillsOf(await grantSpace(g))
-      return c.json({ tools: spaceTools(g.ctx.readOnly === true, skills.length > 0), agents: [], skills })
+      return c.json({ tools: spaceTools(g.ctx, skills.length > 0), agents: [], skills })
     }
     const agents = g.ctx.canDispatch && g.ctx.pageId ? await host().agentsFor(g.user, g.ctx.agentId) : []
     // Genet 派活（dispatch_task）而不同步叫人（run_agent）；可派的 agent 一个都没有也列出来，Genet 才能如实告诉用户
@@ -366,7 +366,7 @@ export function rametToolRoutes(
     if (!query) return c.json({ error: 'query required' }, 400)
     const limit = typeof body.limit === 'number' && Number.isFinite(body.limit) ? Math.min(Math.max(Math.floor(body.limit), 1), 30) : 10
     // 空间 AI 只搜得到它的空间
-    const hits = await searchPages(pool, g.user, query, { limit, ...(g.ctx.space ? { publicIn: g.ctx.space } : {}) })
+    const hits = await searchPages(pool, g.user, query, { limit, scope: scopeOf(g.ctx) })
     return c.json({ results: hits.map((h) => ({ id: h.id, title: h.title, snippet: h.snippet })) })
   })
 
@@ -383,7 +383,7 @@ export function rametToolRoutes(
     const { parentId } = place
     // 父页是合集：建的是一行，走与界面建行同一条路（带属性值、排在末尾、取号）
     if (parentId && place.kind === 'collection') {
-      const row = await createRow(g.user, g.ctx.space, parentId, body.props)
+      const row = await createRow(g.user, scopeOf(g.ctx), parentId, body.props)
       if ('error' in row) return c.json({ error: row.error }, row.status)
       return guard(c, g, `在合集「${row.collection.title || '无标题'}」里新建一行「${title}」`, async () => {
         const id = await row.create(title, text)
@@ -406,7 +406,7 @@ export function rametToolRoutes(
     const g = await granted(pool, c)
     if (!g) return c.json({ error: 'unauthorized' }, 401)
     const id = c.req.param('id')
-    const found = await writablePage(g.user, id, g.ctx.space)
+    const found = await writablePage(g.user, id, scopeOf(g.ctx))
     if (!('page' in found)) return c.json({ error: found.error }, found.status)
     const body = (await c.req.json().catch(() => ({}))) as { parentId?: unknown }
     const parentId = typeof body.parentId === 'string' && body.parentId ? body.parentId.replace(/^(collection|page):/, '') : null
@@ -431,7 +431,7 @@ export function rametToolRoutes(
     const g = await granted(pool, c)
     if (!g) return c.json({ error: 'unauthorized' }, 401)
     const id = c.req.param('id')
-    const found = await writablePage(g.user, id, g.ctx.space)
+    const found = await writablePage(g.user, id, scopeOf(g.ctx))
     if (!('page' in found)) return c.json({ error: found.error }, found.status)
     const body = (await c.req.json().catch(() => ({}))) as { title?: unknown }
     const title = typeof body.title === 'string' ? body.title.trim() : ''
@@ -448,7 +448,7 @@ export function rametToolRoutes(
     const g = await granted(pool, c)
     if (!g) return c.json({ error: 'unauthorized' }, 401)
     const id = c.req.param('id')
-    const found = await writablePage(g.user, id, g.ctx.space)
+    const found = await writablePage(g.user, id, scopeOf(g.ctx))
     if (!('page' in found)) return c.json({ error: found.error }, found.status)
     const pageId = g.ctx.pageId
     // 没有绑页面 = 没有地方弹审批：不能静默放行

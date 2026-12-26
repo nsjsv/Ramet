@@ -19,6 +19,8 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { getRequestListener } from '@hono/node-server'
 import type { Pool } from 'pg'
+import { mcpConnectRoutes } from './mcp-connect/oauth-routes.js'
+import { mcpEndpoint } from './mcp-connect/mcp-endpoint.js'
 import { closePool, getPool, initDb } from './db.js'
 import { pagesRoutes } from './routes/pages.js'
 import { pageShareRoutes } from './routes/page-shares.js'
@@ -193,6 +195,9 @@ export function startServer(
   // 收到外部请求（routes/hooks.ts）：不登录、只认地址里的密钥，同样挂在 requireAuth 子应用之前；触发器后建好，惰性取
   app.route('/', hookRoutes({ pool, hub: () => triggers }))
   app.route('/', authRoutes(pool))
+  // 外部 AI 授权登录与 /mcp（mcp-connect/）：AI 来的请求没有登录 cookie，同样挂在 requireAuth 子应用之前。工具在本进程里直接打路由
+  app.route('/', mcpConnectRoutes(pool))
+  app.route('/', mcpEndpoint(pool, (path, init) => app.request(path, init)))
   // 删号连带删掉他接入的机器：断开在线连接并让目录重拉（hub 在后面才建好，箭头函数请求到达时才求值）
   app.route(
     '/',

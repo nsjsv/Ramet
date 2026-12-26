@@ -385,7 +385,7 @@ describe('空间 AI 的凭证范围', () => {
     ]
     for (const [method, path, body] of denied) expect([method, path, (await call(method, path, body)).status]).toEqual([method, path, 403])
     const tools = (await (await call('GET', '/api/ramet/tools')).json()) as { tools: string[]; agents: unknown[] }
-    expect(tools).toMatchObject({ tools: spaceTools(false, false), agents: [] })
+    expect(tools).toMatchObject({ tools: spaceTools({ pageId: 'p' }, false), agents: [] })
   })
 
   it('只读凭证：读得了，改不了页面，有副作用的工具都 403', async () => {
@@ -397,7 +397,7 @@ describe('空间 AI 的凭证范围', () => {
     expect((await call('POST', `/api/ramet/pages/${mine}/rename`, { title: 'x' })).status).toBe(403)
     expect((await call('POST', '/api/ramet/memories/propose', { text: 'x' })).status).toBe(403)
     const tools = (await (await call('GET', '/api/ramet/tools')).json()) as { tools: string[] }
-    expect(tools.tools).toEqual(spaceTools(true, false))
+    expect(tools.tools).toEqual(spaceTools({ pageId: 'p', readOnly: true }, false))
     expect(tools.tools).not.toContain('edit_page')
   })
 

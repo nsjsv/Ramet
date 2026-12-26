@@ -2,7 +2,7 @@
 // 只给 Genet（中心按凭证决定，见 /api/ramet/tools）。设好就生效，不弹审批（读到外来事件之后、用户亲自说话之前例外）；到点中心在 Genet 页写一条定时提醒叫醒 Genet，
 // 或者在指定的任务页上以用户的身份写进指令、让那一页的 agent 接着跑（triggers/hub.ts）。
 // 时间表是结构化参数（kind 枚举 + 各自的字段），不让中心去解析自然语言；时间都是用户时区的墙上时间。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 const SCHEDULE = {
   type: 'object',
@@ -57,7 +57,7 @@ export const tools = [
         required: ['name', 'instruction', 'schedule'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const body = { name: args.name, instruction: args.instruction, schedule: args.schedule, ...(args.target ? { target: String(args.target) } : {}) }
       const r = await call('/api/ramet/timers', { method: 'POST', body })
       if (declined(r)) return declined(r)
@@ -73,7 +73,7 @@ export const tools = [
       description: '列出用户的定时器：id、名字、时间表、下次触发时间、到点叫谁、是否启用、最近一次的结果。改 / 删之前先用它找 id。',
       inputSchema: { type: 'object', properties: {} },
     }),
-    run: async () => {
+    run: async (_args, { call }) => {
       const r = await call('/api/ramet/timers')
       if (!r.ok || !Array.isArray(r.json?.timers)) return failure('列不出定时器', r)
       const { timers, now, timeZone } = r.json
@@ -100,7 +100,7 @@ export const tools = [
         required: ['id'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = encodeURIComponent(String(args.id ?? ''))
       const body = Object.fromEntries(['name', 'instruction', 'schedule', 'enabled'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]))
       const r = await call(`/api/ramet/timers/${id}`, { method: 'PATCH', body })
@@ -116,7 +116,7 @@ export const tools = [
       description: '删掉一个定时器（之后不再触发）。',
       inputSchema: { type: 'object', properties: { id: { type: 'string', description: '定时器 id' } }, required: ['id'] },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call(`/api/ramet/timers/${encodeURIComponent(String(args.id ?? ''))}`, { method: 'DELETE' })
       if (declined(r)) return declined(r)
       if (broken(r) || !r.json.ok) return failure('没能删掉定时器', r)

@@ -25,7 +25,7 @@ import { loadDocForRead, type DocWriter } from './collab.js'
 import { uploadDir } from './uploads.js'
 import { fragmentSpans } from './updates.js'
 import { editPageForUser, parseOps } from './page-write.js'
-import { pageVisibleSql, publicAreaSql } from './page-visibility.js'
+import { pageVisibleSql, scopeSql, type SpaceScope } from './page-visibility.js'
 import { findBlockElement } from './block-ids.js'
 import { standaloneMarkdown } from './agents/refs.js'
 import { rowForAi, type AiRow } from './collections/ai-read.js'
@@ -102,8 +102,15 @@ export type GrantCtx = {
   /** 空间 AI（agents/space-ai.ts）的凭证：读写范围收窄到这个空间（别的空间的页一律当不存在），/api/ramet/* 只放行白名单。
    *  权限上限仍是凭证的 userId（叫它的人），这一项只做交集 */
   space?: string
+  /** 收窄到 space 的同时，还够得着这个人自己的私人区（外部 AI 的连接，mcp-connect）；没有这一项 = 只有公共区 */
+  privateOf?: string
   /** 只读凭证：改页面 403，/api/ramet/* 的白名单再去掉有副作用的那几个 */
   readOnly?: true
+}
+
+/** 凭证收窄到的范围；没收窄 = undefined */
+export function scopeOf(ctx: GrantCtx): SpaceScope | undefined {
+  return ctx.space ? { space: ctx.space, privateOf: ctx.privateOf ?? null } : undefined
 }
 
 type Grant = { userId: string; scope: string; expiresAt: number; ctx: GrantCtx }
@@ -135,6 +142,7 @@ export function mintPageToken(userId: string, scope: string, ctx: Partial<GrantC
       ...(ctx.team ? { team: ctx.team } : {}),
       ...(ctx.profile ? { profile: ctx.profile } : {}),
       ...(ctx.space ? { space: ctx.space } : {}),
+      ...(ctx.privateOf ? { privateOf: ctx.privateOf } : {}),
       ...(ctx.readOnly ? { readOnly: true as const } : {}),
     },
   })
@@ -295,7 +303,7 @@ export function pageReadRoutes(
     const { offset, limit } = normalizeReadParams(c.req.query('offset'), c.req.query('limit'))
     const block = c.req.query('block') || undefined
     // 空间 AI 的凭证：别的空间的页与不存在同一个 404
-    const result = await readPageForUser(pool, g.user, c.req.param('id'), offset, limit, getLiveDoc, block, g.ctx.space)
+    const result = await readPageForUser(pool, g.user, c.req.param('id'), offset, limit, getLiveDoc, block, scopeOf(g.ctx))
     // 页面不存在 / 已回收 / 非成员一律同一个 404，不泄露存在性。页面读得到、块不在了是另一个 404
     if (result === NO_BLOCK) return c.json({ error: 'block not found' }, 404)
     return result ? c.json(result) : c.json({ error: 'page not found' }, 404)
@@ -328,7 +336,7 @@ export function pageReadRoutes(
     const pageId = c.req.param('id')
     // 收窄过的凭证：页面不在凭证的空间里与不存在同一个 404（先于只读的 403，不泄露存在性）；只读凭证改不了任何页
     if (g.ctx.space || g.ctx.readOnly) {
-      const visible = (await pool.query(SELECT_READABLE, [pageId, g.user.id, g.ctx.space ?? null])).rowCount
+      const visible = (await pool.query(SELECT_READABLE, readableParams(pageId, g.user.id, scopeOf(g.ctx)))).rowCount
       if (!visible) return c.json({ error: 'page not found' }, 404)
       if (g.ctx.readOnly) return c.json({ error: 'forbidden', message: '这个会话只能读，不能改页面' }, 403)
     }
@@ -339,7 +347,7 @@ export function pageReadRoutes(
       return 'ok' in outcome ? { status: 200, body: { ok: true } } : { status: outcome.status, body: { error: outcome.error } }
     }
     if (consent) {
-      const title = (await pool.query<{ title: string }>(SELECT_READABLE, [pageId, g.user.id, null])).rows[0]?.title
+      const title = (await pool.query<{ title: string }>(SELECT_READABLE, readableParams(pageId, g.user.id))).rows[0]?.title
       // 看不到的页先照常 404（不为它弹审批）
       if (title !== undefined) return consent.guarded(c, g, `改页面《${title || '无标题'}》`, run)
     }
@@ -352,10 +360,12 @@ export function pageReadRoutes(
 
 /** 活页面 + 可见性（page-visibility.ts，全局 admin 也不例外）。
  *  不存在 / 已回收（live_pages 打不上）/ 看不到一律查不到，调用方转 404，不泄露存在性。
- *  $3 = 凭证收窄到的空间（空间 AI）：不在这个空间的公共区的页同样查不到；null = 不收窄 */
+ *  $3 / $4 = 凭证收窄到的范围（SpaceScope）：不在范围里的页同样查不到；$3 为 null = 不收窄 */
 const SELECT_READABLE = `SELECT p.title, p.kind, p.parent_id FROM live_pages p
   WHERE p.id = $1 AND ${pageVisibleSql('p', '$2')}
-    AND ($3::text IS NULL OR (p.space_id = $3 AND ${publicAreaSql('p')}))`
+    AND ($3::text IS NULL OR ${scopeSql('p', '$3', '$4')})`
+
+const readableParams = (pageId: string, userId: string, scope?: SpaceScope): Array<string | null> => [pageId, userId, scope?.space ?? null, scope?.privateOf ?? null]
 
 /** offset / limit 归一化：非法值回落缺省，limit 截到上限。offset 从 1 开始 */
 function normalizeReadParams(
@@ -385,9 +395,9 @@ async function readPageForUser(
   limit: number,
   getLiveDoc?: (docName: string) => Y.Doc | undefined,
   blockId?: string,
-  space?: string,
+  scope?: SpaceScope,
 ): Promise<PageReadResult | typeof NO_BLOCK | null> {
-  const { rows } = await pool.query<{ title: string; kind: string; parent_id: string | null }>(SELECT_READABLE, [pageId, user.id, space ?? null])
+  const { rows } = await pool.query<{ title: string; kind: string; parent_id: string | null }>(SELECT_READABLE, readableParams(pageId, user.id, scope))
   const row = rows[0]
   if (!row) return null
   const body = (await loadDocForRead(pool, `page:${pageId}`, getLiveDoc)).getXmlFragment('prosemirror')

@@ -11,7 +11,7 @@
 import type { Pool } from 'pg'
 import type { ConnectionRow } from '../ai-connections.js'
 import type { GrantCtx } from '../page-read.js'
-import { publicAreaSql } from '../page-visibility.js'
+import { publicAreaSql, scopeSql, type SpaceScope } from '../page-visibility.js'
 import { assistantPass } from './machine-access.js'
 import type { ResolvedAgent } from './manager-types.js'
 import { RESERVED_AGENT_PREFIX } from './registry.js'
@@ -48,7 +48,6 @@ const SELECT_CONNECTION = `SELECT sc.id, sc.user_id, sc.name, sc.protocol, sc.ba
 // 名字不看生效：停用了，已有的回复块照样显示它的名字
 const SELECT_NAMES = `SELECT p.id, sa.name FROM live_pages p JOIN space_ai sa ON sa.space_id = p.space_id WHERE p.id = ANY($1::text[])`
 // 凭证收窄的范围：这个空间公共区里的活页
-const IN_SPACE = `SELECT 1 FROM live_pages p WHERE p.id = $1 AND p.space_id = $2 AND ${publicAreaSql('p')}`
 
 export type SpaceAi = { spaceId: string; ownerId: string; connectionId: string; name: string }
 
@@ -77,11 +76,6 @@ export async function spaceAiNames(pool: Pick<Pool, 'query'>, pageIds: string[])
   return new Map(rows.map((r) => [r.id, r.name]))
 }
 
-/** 页面是不是这个空间里的活页（凭证收窄的判定） */
-export async function pageInSpace(pool: Pick<Pool, 'query'>, pageId: string, spaceId: string): Promise<boolean> {
-  return ((await pool.query(IN_SPACE, [pageId, spaceId])).rowCount ?? 0) > 0
-}
-
 /** 名字：trim 后 1–20 字（按码点数），否则 null */
 export function normalizeSpaceAiName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -102,9 +96,13 @@ export function pageToolCtx(agent: Pick<ResolvedAgent, 'id' | 'space'>, pageId: 
 const READ_TOOLS = ['read_page', 'read_image', 'read_collection', 'search_pages']
 const WRITE_TOOLS = ['edit_page', 'set_props', 'create_collection', 'edit_collection', 'create_page', 'move_page', 'rename_page', 'trash_page', 'propose_memory']
 
+/** 要在页面上弹卡等人点的工具：凭证没绑页面就没有地方弹（端点照样 403） */
+const ASKS_ON_PAGE = ['trash_page', 'propose_memory']
+
 /** 收窄凭证能用的 Ramet 工具（GET /api/ramet/tools）。不列 agents：空间 AI 不叫人也不派活 */
-export function spaceTools(readOnly: boolean, skills: boolean): string[] {
-  return [...READ_TOOLS, ...(readOnly ? [] : WRITE_TOOLS), ...(skills ? ['use_skill'] : [])]
+export function spaceTools(ctx: Pick<GrantCtx, 'pageId' | 'readOnly'>, skills: boolean): string[] {
+  const writes = ctx.pageId ? WRITE_TOOLS : WRITE_TOOLS.filter((t) => !ASKS_ON_PAGE.includes(t))
+  return [...READ_TOOLS, ...(ctx.readOnly ? [] : writes), ...(skills ? ['use_skill'] : [])]
 }
 
 // /api/ramet/* 的白名单（方法 + 路径）。write = 有副作用，只读凭证去掉。不在表里的一律 403：
@@ -133,16 +131,16 @@ export function narrowedAllowed(method: string, path: string, readOnly: boolean)
 export const OVERVIEW_MAX = 30
 
 const SELECT_SPACE_NAME = 'SELECT name FROM spaces WHERE id = $1'
-// 公共区的顶层页，按页面树的顺序（同页面列表的排序）
+// 范围里的顶层页，按页面树的顺序（同页面列表的排序）
 const SELECT_TOP_PAGES = `SELECT id, title FROM live_pages p
-  WHERE p.space_id = $1 AND p.parent_id IS NULL AND p.kind IN ('doc', 'collection') AND p.in_page_tree AND ${publicAreaSql('p')}
+  WHERE ${scopeSql('p', '$1', '$2')} AND p.parent_id IS NULL AND p.kind IN ('doc', 'collection') AND p.in_page_tree
   ORDER BY p.position ASC NULLS LAST, p.created_at, p.id`
 
-/** 「这个空间：名字；顶层页面：…」一段。空间 AI 一上来就知道这个空间有哪些东西，找东西先看它再搜；私人页不列（它碰不到） */
-export async function spaceOverview(pool: Pick<Pool, 'query'>, spaceId: string): Promise<string> {
+/** 「这个空间：名字；顶层页面：…」一段。空间 AI 一上来就知道这个空间有哪些东西，找东西先看它再搜；范围外的页不列 */
+export async function spaceOverview(pool: Pick<Pool, 'query'>, scope: SpaceScope): Promise<string> {
   const [name, pages] = await Promise.all([
-    pool.query<{ name: string }>(SELECT_SPACE_NAME, [spaceId]).then((r) => r.rows[0]?.name ?? ''),
-    pool.query<{ id: string; title: string }>(SELECT_TOP_PAGES, [spaceId]).then((r) => r.rows),
+    pool.query<{ name: string }>(SELECT_SPACE_NAME, [scope.space]).then((r) => r.rows[0]?.name ?? ''),
+    pool.query<{ id: string; title: string }>(SELECT_TOP_PAGES, [scope.space, scope.privateOf]).then((r) => r.rows),
   ])
   const shown = pages.slice(0, OVERVIEW_MAX).map((p) => `- ${p.title.trim() || '无标题'}（page:${p.id}）`)
   const more = pages.length > OVERVIEW_MAX ? [`…另有 ${pages.length - OVERVIEW_MAX} 个`] : []

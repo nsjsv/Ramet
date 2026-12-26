@@ -51,6 +51,31 @@
   font-family: var(--mono);
 }
 
+/* 外部 AI 的授权页（mcp-connect/AuthorizeAi.tsx）：账号名后面跟着「换个账号」 */
+.connect-account {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.connect-switch {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color var(--d-1);
+}
+
+.connect-switch:hover:not(:disabled) {
+  color: var(--ink);
+}
+
 .connect-warn {
   margin: 0;
   font-size: 12px;

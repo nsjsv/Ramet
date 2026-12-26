@@ -38,17 +38,20 @@ const ChangePassword = lazy(() => import('./ChangePassword'))
 const Admin = lazy(() => import('./Admin'))
 const Join = lazy(() => import('./Join'))
 const ConnectMachine = lazy(() => import('./ConnectMachine'))
+const AuthorizeAi = lazy(() => import('./mcp-connect/AuthorizeAi'))
 const AiHub = lazy(() => import('./ai/AiHub'))
 const SpaceAiHub = lazy(() => import('./ai/SpaceAiHub'))
 const PublicPage = lazy(() => import('./PublicPage'))
 const InboxPage = lazy(() => import('./inbox/InboxPage'))
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={null}>{children}</Suspense>
 
-/* 未登录打开 /join/:token（邀请）或 /connect/:code（机器接入确认）时，落地页在登录后的 Routes 里不可达，
- * 401 由现有 handler 接管回登录页。登录前先把路径记进 sessionStorage，登录 / 初始化 / 改密完成进入 Shell 前读出并跳回。 */
+/* 未登录打开 /join/:token（邀请）、/connect/:code（机器接入确认）或 /oauth/authorize?…（外部 AI 申请授权）时，落地页在登录后的
+ * Routes 里不可达，401 由现有 handler 接管回登录页。登录前先把地址（连查询串：AI 的申请就在里面）记进 sessionStorage，
+ * 登录 / 初始化 / 改密完成进入 Shell 前读出并跳回。 */
 const PENDING_PATH_KEY = 'ramet_pending_path'
-const RESUMABLE_PATH = /^\/(join|connect)\/[^/]+$/
+const RESUMABLE_PATH = /^\/((join|connect)\/[^/?]+|oauth\/authorize)(\?|$)/
 const CONNECT_PATH = /^\/connect\/[^/]+$/
+const AUTHORIZE_PATH = '/oauth/authorize'
 
 /* 侧边栏折叠态记在 localStorage（刷新保持），样式由 .app.sidebar-collapsed 的 CSS 控制。
  * 折叠后没有常驻展开按钮：指针入左缘热区（.sidebar-zone，折叠态才渲染）侧栏以浮层预览滑出，
@@ -179,11 +182,12 @@ function Root() {
   const { user, setUser, logout, setupNeeded, setSetupNeeded } = useAuth()
   const location = useLocation()
 
-  // 未登录状态下停留在 /join/:token、/connect/:code（登录页/初始化页/改密页期间 URL 不变）：记下路径，回头再跳
+  // 未登录状态下停留在这几个落地页（登录页/初始化页/改密页期间 URL 不变）：记下地址，回头再跳
   useEffect(() => {
     if (user) return
-    if (RESUMABLE_PATH.test(location.pathname)) sessionStorage.setItem(PENDING_PATH_KEY, location.pathname)
-  }, [user, location.pathname])
+    const here = location.pathname + location.search
+    if (RESUMABLE_PATH.test(here)) sessionStorage.setItem(PENDING_PATH_KEY, here)
+  }, [user, location.pathname, location.search])
 
   if (!user) {
     return setupNeeded ? (
@@ -216,6 +220,7 @@ function Root() {
       </Routes>
     )
   }
+  if (location.pathname === AUTHORIZE_PATH) return <Lazy><AuthorizeAi user={user} onSwitchAccount={logout} /></Lazy>
   // key：换账号必须是新 Shell 实例（页面缓存 key、增量同步的游标与确认列表都按账号，挂载时取一次）
   return <Shell key={user.id} user={user} />
 }

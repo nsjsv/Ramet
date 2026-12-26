@@ -5,7 +5,7 @@
 // dispatch_task 只给 Genet：不等对方做完，在 Genet 页下建一个任务页、让那个 agent 在那里开跑就返回，进度在任务页上。
 // model / effort 只在用户点名时填：中心把它们写成任务页的页面级配置（任务页上的追问照样用），对不上就派不出去并列出可选值。
 // 派出去的那一轮做完 / 失败时中心会在 Genet 页写一条任务通知并叫醒 Genet（agents/task-watch.ts）；wait_task 只给必须拿到结果才能往下走的时候用。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 /** 可派 / 可叫的 agent 写进工具说明：id（名字），现在用不了的带上原因 */
 const agentList = (agents) =>
@@ -31,7 +31,7 @@ export const tools = [
         required: ['agent', 'task'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/run-agent', { method: 'POST', body: { agent: String(args.agent ?? ''), task: String(args.task ?? '') } })
       if (!r.ok || !r.json) return failure('叫 agent 失败', r)
       const out = r.json
@@ -79,7 +79,7 @@ export const tools = [
         required: ['agent', 'title', 'task'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       // 空串当没填：模型偶尔会把可选参数填成 ''，那不是「用户指定了」
       const opt = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
       const r = await call('/api/ramet/dispatch', {
@@ -118,7 +118,7 @@ export const tools = [
         required: ['page'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const body = { page: String(args.page ?? ''), ...(typeof args.minutes === 'number' ? { minutes: args.minutes } : {}) }
       const r = await call('/api/ramet/wait-task', { method: 'POST', body })
       if (!r.ok || !r.json) return failure('等不了这个任务', r)

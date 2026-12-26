@@ -2,7 +2,7 @@
 // 以发起这一轮的用户的身份与权限执行（凭证绑着发起人）：搜索只返回他看得见的页面，新建 / 移动 / 改名要他有写权。
 // 新建、移动、改名不用批（Genet 读到外来事件之后、用户亲自说话之前例外，中心先弹审批）；移入回收站要用户批准
 // （审批弹在当前页的审批条里，没有超时，拒绝则不执行）。
-import { broken, call, declined, failure, reply } from '../lib.mjs'
+import { broken, declined, failure, reply } from '../lib.mjs'
 
 const pageRef = (id, title) => `page:${id}「${title || '无标题'}」`
 
@@ -21,7 +21,7 @@ export const tools = [
         required: ['query'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/search', { method: 'POST', body: { query: String(args.query ?? ''), limit: args.limit } })
       if (!r.ok) return failure('搜索失败', r)
       const hits = r.json.results
@@ -48,7 +48,7 @@ export const tools = [
         required: ['title'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const r = await call('/api/ramet/pages', {
         method: 'POST',
         body: {
@@ -79,7 +79,7 @@ export const tools = [
         required: ['pageId'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = String(args.pageId ?? '')
       const r = await call(`/api/ramet/pages/${encodeURIComponent(id)}/move`, { method: 'POST', body: { parentId: args.parentId ?? null } })
       if (declined(r)) return declined(r)
@@ -101,7 +101,7 @@ export const tools = [
         required: ['pageId', 'title'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = String(args.pageId ?? '')
       const r = await call(`/api/ramet/pages/${encodeURIComponent(id)}/rename`, { method: 'POST', body: { title: String(args.title ?? '') } })
       if (declined(r)) return declined(r)
@@ -121,7 +121,7 @@ export const tools = [
         required: ['pageId'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const id = String(args.pageId ?? '')
       const r = await call(`/api/ramet/pages/${encodeURIComponent(id)}/trash`, { method: 'POST', body: {} })
       if (r.json?.rejected) return reply('用户拒绝了这次删除，页面没有变化。')

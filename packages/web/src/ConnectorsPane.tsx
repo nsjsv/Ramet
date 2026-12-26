@@ -94,7 +94,7 @@ export function ConnectorsPane({ space }: { space: Space }) {
 }
 
 /** 接入步骤的一步：圆圈序号 + 标题 + 命令 + 说明（序号由 CSS 计数器给，dev 少了安装这一步也连得上） */
-function Step({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+export function Step({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
   return (
     <li className="connector-step">
       <div className="connector-step-title">{title}</div>
@@ -105,7 +105,7 @@ function Step({ title, hint, children }: { title: string; hint: string; children
 }
 
 /** 一条可复制的命令：各管各的「已复制」 */
-function CommandLine({ command, onFailed }: { command: string; onFailed: () => void }) {
+export function CommandLine({ command, onFailed }: { command: string; onFailed: () => void }) {
   const C = COPY.connectors
   const [copied, setCopied] = useState(false)
   return (

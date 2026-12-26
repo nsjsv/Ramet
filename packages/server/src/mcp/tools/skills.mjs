@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { call, download, failure, reply } from '../lib.mjs'
+import { download, failure, reply } from '../lib.mjs'
 
 const INDEX_ITEM_MAX = 300
 const INDEX_TOTAL_MAX = 8000
@@ -107,7 +107,7 @@ export const tools = [
         required: ['name'],
       },
     }),
-    run: async (args) => {
+    run: async (args, { call }) => {
       const name = String(args.name ?? '').trim()
       if (!name) return reply('请给出 skill 的名字。', true)
       const space = typeof args.space === 'string' ? args.space.replace(/^space:/, '').trim() : ''
