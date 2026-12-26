@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { parseCollection, TITLE_PROP, type CollectionRow } from '@ramet/shared/collection-model'
 import type { CollectionHandle } from '../collection-store'
-import { applyChanges, changesBox, clearBox, pasteBox, setCells } from './range-ops'
-import { createUndoStack } from './undo'
+import { applyChanges, changesBox, clearBox, pasteBox, setCells, type CellChange } from './range-ops'
+import { createUndoStack } from '../undo'
 
 /* 不变量：动作只产出真正变了的格；粘贴按选项名认状态（单格内容填满选区、覆盖原值）；超出末行的部分只在允许续行时变成新行；
  * 撤销按「改前」写回，新动作清掉重做栈。 */
@@ -112,7 +112,7 @@ describe('格子动作', () => {
 })
 
 test('撤销栈：撤销 / 重做成对，新动作清掉重做', () => {
-  const stack = createUndoStack()
+  const stack = createUndoStack<CellChange>()
   const one = setCells([rows[0]!], prop('txt001'), '1')
   const two = setCells([rows[0]!], prop('txt001'), '2')
   stack.push(one)

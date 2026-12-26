@@ -9,6 +9,7 @@
   min-width: 0;
   padding: 4px 0 12px;
   overflow-x: auto;
+  outline: none;
 }
 
 .cl-col {
@@ -147,6 +148,34 @@
   height: calc(1lh + 2px);
   margin: -1px -4px;
   padding: 0 3px;
+}
+
+/* 草稿：还没建出来，边框虚着 */
+.cl-card.is-draft {
+  border-style: dashed;
+  cursor: text;
+}
+
+.cl-card.is-draft .cl-input {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+
+.cl-card.is-draft .cl-input::placeholder {
+  color: var(--ink-3);
+}
+
+/* 拖一批时跟在指针边上的数量 */
+.cl-drag-count {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--t-sm);
 }
 
 textarea.cl-input {

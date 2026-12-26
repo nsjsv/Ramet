@@ -5,9 +5,9 @@
  * · 格子选区（table/cell-range.ts）：拖过格子 / Shift+点 / Shift+方向键选出矩形，⌘A 全选；退格清空选区，⌘C 复制成 TSV，
  *   ⌘X 剪切，⌘V 粘贴（一格内容填满选区；多行内容超出末行就续建新行，分组视图 / 没加载完的窗口不续）；
  *   选区里编辑一格 = 同列选区里的每一行都写这个值（名称列只改这一行）
- * · ⌘Z / ⌘⇧Z / ⌘Y：撤销 / 重做格子改动（table/undo.ts；行的增删挪不进栈）
+ * · ⌘Z / ⌘⇧Z / ⌘Y：撤销 / 重做格子改动（collection/undo.ts；行的增删挪不进栈）
  * · 填充柄（table/fill.ts、fill-drag.ts）：选区右下角的小方块，往下 / 往上拖把选区内容按列填进拖过的行（等差的数字 / 日期续成序列）
- * · 行首手柄：点开行菜单（row-menu.ts，外壳与编辑器块手柄菜单同一份 handle-menu.ts；行已勾选时作用于全部勾选的行）；
+ * · 行首手柄（或在行上点右键）：点开行菜单（row-menu.ts，外壳与编辑器块手柄菜单同一份 handle-menu.ts；行已勾选时作用于全部勾选的行）；
  *   无排序时还能拖动排序（手动顺序只在没有排序时生效）；分组时同组内拖动
  * · 分组按组分段，段可折叠（折叠状态本机记忆）
  * · 多选（collection/selection.ts）：勾选框悬停才出现（已勾的常显），Shift 点勾选框从锚点连选（只算看得见的行），行首槽 / 空白处拖动框选；
@@ -24,8 +24,8 @@ import { usePersistentSet } from '../../tree-state'
 import { OptionChip } from '../cells/CellView'
 import BulkBar from '../BulkBar'
 import { useCollectionPages, useRowsWindow, type CollectionHandle } from '../collection-store'
-import { createHandleMenu } from '../../handle-menu'
-import { openRowMenu } from '../row-menu'
+import type { MenuPoint } from '../../handle-menu'
+import { openRowMenu, rowMenuPoint, useRowMenu } from '../row-menu'
 import { useLoadMore } from '../load-more'
 import { useMarquee } from '../marquee'
 import { InBulkSlot } from '../bulk-slot'
@@ -36,7 +36,7 @@ import TableCell from './TableCell'
 import TableHeader from './TableHeader'
 import { boxOf, boxSize, type CellBox } from './cell-range'
 import { applyChanges, changesBox, clearBox, copyBox, fillBox, pasteBox, setCells, type CellChange } from './range-ops'
-import { createUndoStack } from './undo'
+import { createUndoStack } from '../undo'
 import { useFillDrag } from './fill-drag'
 import { columnsOf, dropNeighbors, ROW_DRAG_TYPE, gridTemplate, moveCursor, sectionsOf, type Section } from './table-model'
 import { Checkbox } from '../../ui/Checkbox'
@@ -70,12 +70,10 @@ export default function TableView({ handle, schema, view, readOnly, spaceId, onO
   const [editing, setEditing] = useState(false)
   /** 打字进编辑时打的那个字（交给格子的输入框 / 选择器） */
   const [seed, setSeed] = useState<string | undefined>(undefined)
-  const [history] = useState(createUndoStack)
+  const [history] = useState(createUndoStack<CellChange>)
   const picking = useRowPicking()
   const picked = picking.picked
-  /** 行手柄菜单（一个表格一份弹层，卸载时关掉） */
-  const [rowMenu] = useState(createHandleMenu)
-  useEffect(() => () => rowMenu.destroy(), [rowMenu])
+  const rowMenu = useRowMenu()
   const pages = useCollectionPages()
   const [dropAt, setDropAt] = useState<{ id: string; below: boolean } | null>(null)
   const dragRow = useRef<{ id: string; section: string | null } | null>(null)
@@ -359,6 +357,17 @@ export default function TableView({ handle, schema, view, readOnly, spaceId, onO
 
   const fold = (key: string): void => flip(rowEls(), () => flushSync(() => toggleFold(key)))
 
+  const openMenu = (anchor: Element | MenuPoint, rowId: string): void =>
+    openRowMenu(rowMenu, anchor, {
+      handle,
+      spaceId,
+      pages,
+      ids: picked.has(rowId) ? [...picked] : [rowId],
+      onOpenRow,
+      onDone: picking.clear,
+      animate: (run) => flip(rowEls(), () => flushSync(run)),
+    })
+
   const renderRow = (section: Section, row: CollectionRow, rowIndex: number) => (
     <div
       key={row.id}
@@ -369,6 +378,10 @@ export default function TableView({ handle, schema, view, readOnly, spaceId, onO
         (picked.has(row.id) ? ' is-picked' : '') +
         (dropAt?.id === row.id ? (dropAt.below ? ' is-drop-after' : ' is-drop-before') : '')
       }
+      onContextMenu={(e) => {
+        const at = readOnly ? null : rowMenuPoint(e)
+        if (at) openMenu(at, row.id)
+      }}
       onDragOver={(e) => {
         const from = dragRow.current
         if (!from || from.section !== section.key) return
@@ -395,17 +408,7 @@ export default function TableView({ handle, schema, view, readOnly, spaceId, onO
             draggable={canDrag}
             data-tip={canDrag ? C.handle.tipDrag : C.handle.tip} aria-label={canDrag ? C.handle.tipDrag : C.handle.tip}
             aria-haspopup="menu"
-            onClick={(e) =>
-              openRowMenu(rowMenu, e.currentTarget, {
-                handle,
-                spaceId,
-                pages,
-                ids: picked.has(row.id) ? [...picked] : [row.id],
-                onOpenRow,
-                onDone: picking.clear,
-                animate: (run) => flip(rowEls(), () => flushSync(run)),
-              })
-            }
+            onClick={(e) => openMenu(e.currentTarget, row.id)}
             onDragStart={(e) => {
               dragRow.current = { id: row.id, section: section.key }
               e.dataTransfer.effectAllowed = 'move'

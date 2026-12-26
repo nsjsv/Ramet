@@ -145,6 +145,17 @@ export const SHORTCUT_GROUPS: Array<{ title: string; rows: ShortcutRow[] }> = [
     ],
   },
   {
+    title: '看板（先点一下卡片外的空白或挪过一张，焦点就在看板里）',
+    rows: [
+      { label: '走到旁边的卡片（hjkl 也行）', keys: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] },
+      { label: '把卡片挪到旁边的列（选中了一批就挪整批）', keys: ['Alt-ArrowLeft', 'Alt-ArrowRight'] },
+      { label: '在列里上移 / 下移（没有排序时）', keys: ['Alt-ArrowUp', 'Alt-ArrowDown'] },
+      { label: '打开卡片', keys: ['Enter'] },
+      { label: '删除卡片', keys: ['Backspace'] },
+      { label: '撤销 / 重做挪动', keys: ['Mod-z', 'Mod-Shift-z'] },
+    ],
+  },
+  {
     title: '编辑',
     rows: [
       { label: '撤销', keys: ['Mod-z'] },
@@ -180,6 +191,8 @@ const KEY_NAMES: Record<string, [mac: string, other: string]> = {
   Alt: ['⌥', 'Alt'],
   ArrowUp: ['↑', '↑'],
   ArrowDown: ['↓', '↓'],
+  ArrowLeft: ['←', '←'],
+  ArrowRight: ['→', '→'],
   Escape: ['Esc', 'Esc'],
   Backspace: ['⌫', 'Backspace'],
   Enter: ['↵', 'Enter'],

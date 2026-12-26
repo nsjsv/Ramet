@@ -61,27 +61,51 @@ let flipping = 0
  * 正在演的上一轮 FLIP 先取消（起点取当前视觉位置，打断后接着滑）；不动 CSS 过渡。
  * 演出期间 <html data-flipping>：.main 不出横向滚动条（列宽变了，平移起点会超出右缘） */
 export function flip(els: Iterable<Element>, mutate: () => void): void {
+  const live = [...els].map((el): [Element, Element] => [el, el])
+  slide(() => live, mutate)
+}
+
+/** 同 flip，但按键认元素：换了父节点的条目会被 React 重建成新元素，拿旧元素量不到它去了哪。
+ *  read 前后各读一次；原来没有的淡入 */
+export function flipKeyed(read: () => Iterable<[string, Element]>, mutate: () => void): void {
+  const fresh = slide(read, mutate)
+  const ms = motionMs('--d-2')
+  if (ms) for (const el of fresh) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: easeOut() })
+}
+
+/** 返回 mutate 之后新出现的 */
+function slide<Key>(read: () => Iterable<[Key, Element]>, mutate: () => void): Element[] {
   const ms = motionMs('--d-3')
-  if (!ms) return mutate()
-  const live = [...els]
-  const before = live.map((el) => el.getBoundingClientRect())
+  if (!ms) {
+    mutate()
+    return []
+  }
+  const before = new Map([...read()].map(([key, el]) => [key, el.getBoundingClientRect()]))
   mutate()
   const easing = easeOut()
   const runs: Animation[] = []
-  live.forEach((el, i) => {
+  const fresh: Element[] = []
+  for (const [key, el] of read()) {
+    const from = before.get(key)
+    if (!from) {
+      fresh.push(el)
+      continue
+    }
     for (const a of el.getAnimations()) if (a.id === FLIP_ID) a.cancel()
     const now = el.getBoundingClientRect()
-    const dx = before[i]!.left - now.left
-    const dy = before[i]!.top - now.top
-    if (!el.isConnected || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return
+    const dx = from.left - now.left
+    const dy = from.top - now.top
+    if (!el.isConnected || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) continue
     runs.push(el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { id: FLIP_ID, duration: ms, easing }))
-  })
-  if (!runs.length) return
-  flipping++
-  document.documentElement.dataset.flipping = ''
-  void Promise.allSettled(runs.map((a) => a.finished)).then(() => {
-    if (--flipping === 0) delete document.documentElement.dataset.flipping
-  })
+  }
+  if (runs.length > 0) {
+    flipping++
+    document.documentElement.dataset.flipping = ''
+    void Promise.allSettled(runs.map((a) => a.finished)).then(() => {
+      if (--flipping === 0) delete document.documentElement.dataset.flipping
+    })
+  }
+  return fresh
 }
 
 /** 飞入：el 已在新位置，从 from 飞过来，不透明度 0.4 → 1（对话发送：消息从输入框飞到气泡）。

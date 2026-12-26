@@ -6,9 +6,11 @@
 import type * as Y from 'yjs'
 import type { CollectionProp, CollectionRow, PropValue } from '@ramet/shared/collection-model'
 import { COPY } from '../../copy'
+import type { MenuPoint } from '../../handle-menu'
 import { Icon } from '../../icons'
 import { PageIcon } from '../../PageIcon'
 import { ItemFields, ItemName, useItemEdit } from '../item-fields'
+import { rowMenuPoint } from '../row-menu'
 import { ROW_DRAG_TYPE } from '../table/table-model'
 import { Checkbox } from '../../ui/Checkbox'
 
@@ -31,7 +33,8 @@ type Props = {
   picked: boolean
   onPick: (shift: boolean) => void
   onOpen: () => void
-  onMenu: (anchor: HTMLElement) => void
+  /** 点手柄，或在行上点右键 */
+  onMenu: (anchor: HTMLElement | MenuPoint) => void
   onRename: (title: string) => void
   onNameDone: () => void
   onSet: (propId: string, value: PropValue | null) => void
@@ -47,6 +50,10 @@ export default function ListRow(p: Props) {
     <div
       className={'cl-list-row' + (p.picked ? ' is-picked' : '') + (p.drop ? ` is-drop-${p.drop}` : '') + (p.readOnly ? '' : ' is-editable')}
       data-row-id={row.id}
+      onContextMenu={(e) => {
+        const at = p.readOnly || busy ? null : rowMenuPoint(e)
+        if (at) p.onMenu(at)
+      }}
       {...p.dropTarget}
     >
       <div className="cl-list-gutter">

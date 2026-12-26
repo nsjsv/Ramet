@@ -2,7 +2,7 @@
 // 列 = 分组属性的组序：'' =「无值」在最前（状态有选项时没有这一列，空值读成缺省选项），其余按选项顺序，与表格分段同序
 // （见 @ramet/shared/collection-query 的 groupOrder）。每列是一个按组取的窗口，列里的卡片已按「排序 → 手动顺序」排好。
 // 落点：跨列改分组属性的值；无排序时再带上落点的邻居（口径同表格拖行，table-model 的 dropNeighbors / insertNeighbors）；
-// 有排序时列内不能拖、跨列只改值；落回原处什么都不发。
+// 有排序、或拖的是一批时列内不能拖、跨列只改值；落回原处什么都不发。
 import {
   findOption,
   findProp,
@@ -50,29 +50,47 @@ export function hasValue(row: CollectionRow, prop: CollectionProp): boolean {
   return !Array.isArray(value) || value.length > 0
 }
 
-/** 正在拖的卡片：哪一行、从哪一列来 */
-export type BoardDrag = { rowId: string; from: string }
+/** 一张卡片：哪一行、现在在哪一列 */
+export type BoardCardRef = { rowId: string; from: string }
+/** 正在拖的卡片，抓着的那张在最前；拖的是选中的一批时有好几张 */
+export type BoardDrag = readonly [BoardCardRef, ...BoardCardRef[]]
 /** 落点：哪一列、落在哪张卡片的前 / 后；targetId = null = 列的空白处（插在已加载的末尾） */
 export type BoardDropAt = { key: string; targetId: string | null; below: boolean }
-/** 落下后要做的写：set = 改分组属性（null = 不改），neighbors = 新的前后邻居（null = 不挪手动顺序） */
-export type BoardDropPlan = { set: RowSet | null; neighbors: { after: string | null; before: string | null } | null }
+/** 手动顺序里的位置：夹在哪两张中间 */
+export type Between = { after: string | null; before: string | null }
+/** 落下后要做的写：rowIds 改分组属性成 set（null = 不改），neighbors = 新的前后邻居（null = 不挪手动顺序） */
+export type BoardDropPlan = { rowIds: string[]; set: RowSet | null; neighbors: Between | null }
 
-/** 这一列能不能接住正在拖的卡片：有排序时列内不能拖（手动顺序只在没有排序时生效） */
+/** 这一列能不能接住正在拖的卡片：换列总行；列内只有单独一张、又没有排序时能挪（手动顺序只在没有排序时生效） */
 export function canDrop(view: CollectionView, drag: BoardDrag, key: string): boolean {
-  return drag.from !== key || view.sorts.length === 0
+  return drag.some((c) => c.from !== key) || (drag.length === 1 && view.sorts.length === 0)
 }
 
 /** 落点 → 写什么。rows = 目标列已加载的卡片（按显示顺序）。什么都不用做 = null */
 export function dropPlan(view: CollectionView, drag: BoardDrag, at: BoardDropAt, rows: readonly CollectionRow[]): BoardDropPlan | null {
   if (!canDrop(view, drag, at.key)) return null
-  const cross = drag.from !== at.key
-  const set: RowSet | null = cross && view.groupBy ? { [view.groupBy]: at.key || null } : null
-  if (view.sorts.length > 0) return set ? { set, neighbors: null } : null
-  const others = rows.filter((r) => r.id !== drag.rowId)
+  const moving = drag.filter((c) => c.from !== at.key).map((c) => c.rowId)
+  const set: RowSet | null = moving.length > 0 && view.groupBy ? { [view.groupBy]: at.key || null } : null
+  // 一批只换列：落在一处的先后没法同时照顾它们各自原来的先后
+  if (view.sorts.length > 0 || drag.length > 1) return set ? { rowIds: moving, set, neighbors: null } : null
+  const [{ rowId }] = drag
+  const others = rows.filter((r) => r.id !== rowId)
   // 空白处 = 接在已加载的最后一张后面；列没取完时服务端按全局手动顺序补上真正的下一张
   const target = at.targetId ?? others.at(-1)?.id ?? null
   const below = at.targetId === null ? true : at.below
-  const neighbors = target === null ? null : cross ? insertNeighbors(others, target, below) : dropNeighbors(rows, drag.rowId, target, below)
+  const neighbors = target === null ? null : set ? insertNeighbors(others, target, below) : dropNeighbors(rows, rowId, target, below)
   if (!set && !neighbors) return null
-  return { set, neighbors }
+  return { rowIds: [rowId], set, neighbors }
+}
+
+/** 这张卡片在自己那一列里夹在哪两张中间 */
+export function spotIn(rows: readonly CollectionRow[], rowId: string): Between {
+  const i = rows.findIndex((r) => r.id === rowId)
+  return { after: rows[i - 1]?.id ?? null, before: rows[i + 1]?.id ?? null }
+}
+
+/** 列内上移 / 下移一格的新邻居；已经到头 = null */
+export function stepNeighbors(rows: readonly CollectionRow[], rowId: string, by: -1 | 1): Between | null {
+  const target = rows[rows.findIndex((r) => r.id === rowId) + by]
+  return target ? dropNeighbors(rows, rowId, target.id, by === 1) : null
 }

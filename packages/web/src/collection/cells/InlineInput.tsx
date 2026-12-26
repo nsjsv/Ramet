@@ -18,6 +18,7 @@ type Props = {
   wrap?: boolean
   /** 起始文字换成它（表格里选中格子直接打字 = 用打的字替换原内容）；提交仍和 initial 比 */
   seed?: string
+  placeholder?: string
 }
 
 /** 输入的字 → 要写的值（null = 清空）或认不出的原因 */
@@ -36,7 +37,7 @@ function parse(prop: CollectionProp, text: string): { value: PropValue | null } 
 
 const INPUT_MODE: Partial<Record<CollectionProp['type'], 'decimal' | 'email' | 'tel'>> = { number: 'decimal', email: 'email', phone: 'tel' }
 
-export function InlineInput({ prop, initial, onCommit, onCancel, wrap = false, seed }: Props) {
+export function InlineInput({ prop, initial, onCommit, onCancel, wrap = false, seed, placeholder }: Props) {
   const [text, setText] = useState(seed ?? initial)
   const done = useRef(false)
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null)
@@ -71,6 +72,7 @@ export function InlineInput({ prop, initial, onCommit, onCancel, wrap = false, s
     className: 'cl-input' + (error ? ' is-bad' : ''),
     inputMode: INPUT_MODE[prop.type],
     maxLength: TEXT_MAX,
+    placeholder,
     value: text,
     title: error,
     'aria-invalid': error !== undefined,

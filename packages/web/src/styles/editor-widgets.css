@@ -282,6 +282,23 @@
   line-height: 1;
 }
 
+.block-menu-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+/* 一组菜单项上面的小标题，和下面别的组之间一条线（集合行菜单的「移到」） */
+.block-menu-group {
+  padding: 4px 10px 2px;
+  color: var(--ink-3);
+  font-size: var(--t-xs);
+}
+.block-menu-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--line);
+}
+
 /* 转换行：图标 + 文字（撑满）+ 展开箭头。箭头是按钮的直接子 svg，图标的 svg 在 .block-menu-ic 里，不跟着转 */
 .block-menu-turn > span:not(.block-menu-ic) {
   flex: 1;

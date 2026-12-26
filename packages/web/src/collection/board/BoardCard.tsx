@@ -2,7 +2,7 @@
 // 可编辑时点标题文字 = 就地改名，点属性 = 就地改值，点条目以外的地方（空白、系统生成的属性、预览图）打开行页面
 // （item-fields.tsx，与列表行同一套）；右上角另有「打开」按钮，卡片聚焦按 Enter 也打开。只读时点哪都是打开。
 // 能拖时整张卡片可拖（拖放状态由所在视图管，这里只报起止），编辑中不拖。
-// 刚新建的卡片，标题就地输入（Enter / 失焦改名，Esc 或留空不改）。
+// 画廊里刚新建的卡片，标题就地输入（Enter / 失焦改名，Esc 或留空不改）。
 // 多选：⌘ / Ctrl 点切换、Shift 点连选（卡片上不放勾选框），优先于编辑。
 // 卡片用 data-card 而不是表格的 data-row-id：表格的拖选、填充按 data-row-id 找行，卡片不能混进去。
 import type { ReactNode } from 'react'
@@ -23,25 +23,28 @@ type Props = {
   dragging: boolean
   /** 落点提示：插在这张卡片前 / 后 */
   drop: 'before' | 'after' | null
-  naming: boolean
+  naming?: boolean
   picked: boolean
   pickable: boolean
   /** 画廊：标题上方的预览区 */
   preview?: ReactNode
   onPick: (shift: boolean) => void
   onOpen: () => void
+  /** 右键 */
+  onMenu: (e: React.MouseEvent) => void
   onRename: (title: string) => void
-  onNameDone: () => void
+  onNameDone?: () => void
   /** 改一个属性的值（null = 清空） */
   onSet: (propId: string, value: PropValue | null) => void
-  onDragStart: () => void
+  onDragStart: (e: React.DragEvent) => void
   onDragEnd: () => void
 }
 
 export default function BoardCard(p: Props) {
   const { row } = p
   const edit = useItemEdit(row, p.props, p.onOpen, p.onSet)
-  const busy = p.naming || edit.editing !== null
+  const naming = p.naming ?? false
+  const busy = naming || edit.editing !== null
   return (
     <div
       className={'cl-card' + (p.dragging ? ' is-dragging' : '') + (p.drop ? ` is-drop-${p.drop}` : '') + (p.picked ? ' is-picked' : '') + (p.readOnly ? '' : ' is-editable')}
@@ -61,6 +64,7 @@ export default function BoardCard(p: Props) {
         if (p.readOnly) p.onOpen()
         else edit.clickAt(target)
       }}
+      onContextMenu={(e) => !p.readOnly && !busy && p.onMenu(e)}
       onKeyDown={(e) => {
         if (busy || e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
         e.preventDefault()
@@ -69,7 +73,7 @@ export default function BoardCard(p: Props) {
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move'
         e.dataTransfer.setData(ROW_DRAG_TYPE, row.id)
-        p.onDragStart()
+        p.onDragStart(e)
       }}
       onDragEnd={p.onDragEnd}
     >
@@ -79,13 +83,13 @@ export default function BoardCard(p: Props) {
         <ItemName
           row={row}
           edit={edit}
-          fresh={p.naming}
+          fresh={naming}
           doc={p.doc}
           spaceId={p.spaceId}
           className="cl-card-name"
           wrap
           onRename={p.onRename}
-          onNameDone={p.onNameDone}
+          onNameDone={() => p.onNameDone?.()}
         />
       </div>
       {!p.readOnly && !busy && (

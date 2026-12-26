@@ -1,4 +1,4 @@
-// ---------- 看板的一列：列头（选项 / 「无值」+ 计数 + ＋）、卡片、滚到底续取、列底「新建」 ----------
+// ---------- 看板的一列：列头（选项 / 「无值」+ 计数 + ＋）、卡片、滚到底续取、草稿、列底「新建」 ----------
 // 每列一个按组取的窗口（useRowsWindow，store 按 (视图, 组) 引用计数）；计数 = 窗口的 total（这一组命中筛选的全部行，含没加载的），窗口没到时不显示。
 // 拖放：整列接 dragover / drop，指针下的卡片（data-card）按上半 / 下半定前后，空白处接在已加载的末尾；落点什么都不用做（落回原处）就不画提示。
 // 列内滚动，续取的哨兵以这一列的滚动容器为 root。
@@ -10,6 +10,7 @@ import { OptionChip } from '../cells/CellView'
 import { useRowsWindow, type CollectionHandle } from '../collection-store'
 import { useLoadMore } from '../load-more'
 import BoardCard from './BoardCard'
+import DraftCard from './DraftCard'
 import { canDrop, dropPlan, type BoardColumnDef, type BoardDrag, type BoardDropAt } from './board-model'
 
 const C = COPY.collection
@@ -27,15 +28,18 @@ type Props = {
   dragging: BoardDrag | null
   dragNow: () => BoardDrag | null
   dropAt: BoardDropAt | null
-  naming: string | null
+  /** 列底开着草稿 */
+  drafting: boolean
   picked: ReadonlySet<string>
   /** 勾选 / ⌘ 点 = 切换；shift = 连选 */
   onPick: (rowId: string, shift: boolean) => void
   onOpenRow: (rowId: string) => void
-  onCreate: (key: string) => void
+  onMenu: (e: React.MouseEvent, rowId: string) => void
+  /** 开 / 收草稿 */
+  onDraft: (open: boolean) => void
+  onCreate: (title: string) => void
   onRename: (rowId: string, title: string) => void
-  onNameDone: () => void
-  onDragStart: (drag: BoardDrag) => void
+  onDragStart: (e: React.DragEvent, rowId: string) => void
   onDragEnd: () => void
   /** 指针在这一列上的落点（null = 离开这一列，或落下什么都不用做） */
   onHover: (key: string, at: BoardDropAt | null) => void
@@ -73,8 +77,8 @@ export default function BoardColumn(p: Props) {
   }
 
   const target = p.dropAt?.key === col.key ? p.dropAt : null
-  // 横线画在哪张卡片的前 / 后：落在列尾 = 末张之后；有排序时落点没有位置含义，只高亮整列
-  const lineId = manual && target ? (target.targetId ?? cards.at(-1)?.id ?? null) : null
+  // 横线画在哪张卡片的前 / 后：落在列尾 = 末张之后；有排序、拖着一批时落点没有位置含义，只高亮整列
+  const lineId = manual && p.dragging?.length === 1 && target ? (target.targetId ?? cards.at(-1)?.id ?? null) : null
   const lineBelow = target?.targetId === null || target?.below === true
   return (
     <div
@@ -102,7 +106,7 @@ export default function BoardColumn(p: Props) {
         {col.option ? <OptionChip option={col.option} status={p.status} /> : <span className="cl-section-none">{C.group.noValue}</span>}
         {win && <span className="cl-section-count">{win.total}</span>}
         {!p.readOnly && (
-          <button type="button" className="icon-btn cl-col-add" data-tip={C.board.add} aria-label={C.board.add} onClick={() => p.onCreate(col.key)}>
+          <button type="button" className="icon-btn cl-col-add" data-tip={C.board.add} aria-label={C.board.add} onClick={() => p.onDraft(true)}>
             <Icon name="plus" size={14} />
           </button>
         )}
@@ -118,17 +122,16 @@ export default function BoardColumn(p: Props) {
             spaceId={p.spaceId}
             readOnly={p.readOnly}
             canDrag={!p.readOnly}
-            dragging={p.dragging?.rowId === row.id}
+            dragging={p.dragging?.some((c) => c.rowId === row.id) ?? false}
             drop={lineId === row.id ? (lineBelow ? 'after' : 'before') : null}
-            naming={p.naming === row.id}
             picked={p.picked.has(row.id)}
             pickable={!p.readOnly}
             onPick={(shift) => p.onPick(row.id, shift)}
             onOpen={() => p.onOpenRow(row.id)}
+            onMenu={(e) => p.onMenu(e, row.id)}
             onRename={(title) => p.onRename(row.id, title)}
-            onNameDone={p.onNameDone}
             onSet={(propId, value) => void handle.setValues(row.id, { [propId]: value })}
-            onDragStart={() => p.onDragStart({ rowId: row.id, from: col.key })}
+            onDragStart={(e) => p.onDragStart(e, row.id)}
             onDragEnd={p.onDragEnd}
           />
         ))}
@@ -139,8 +142,9 @@ export default function BoardColumn(p: Props) {
             </button>
           </div>
         )}
+        {win && p.drafting && <DraftCard onCreate={p.onCreate} onClose={() => p.onDraft(false)} />}
         {win && !p.readOnly && (
-          <button type="button" className="cl-col-foot" onClick={() => p.onCreate(col.key)}>
+          <button type="button" className="cl-col-foot" onClick={() => p.onDraft(true)}>
             <Icon name="plus" size={14} />
             {C.newRow}
           </button>

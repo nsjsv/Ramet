@@ -247,7 +247,7 @@ export const COLLECTION_COPY = {
     checked: '勾选',
     unchecked: '取消勾选',
     duplicate: '复制',
-    move: '移到…',
+    move: '移到别的集合…',
     movePick: '移到哪个集合',
     moveEmpty: '本空间没有别的集合',
     confirmMove: (n: number, title: string) =>
@@ -294,6 +294,11 @@ export const COLLECTION_COPY = {
     needGroup: '看板按状态或单选分列',
     pickGroup: '选一个属性分列',
     add: '在这一列新建',
+    moveTo: '移到',
+    /** 拖着一批卡片时跟在指针边上 */
+    dragging: (n: number) => `${n} 张卡片`,
+    draft: '写个标题，回车接着下一张',
+    unseen: '建好了，但按现在的筛选和排序，这里看不到它',
   },
   rowProps: '属性',
   /** 关联（collection/cells/Relation*.tsx、relation-settings.tsx） */

@@ -1,12 +1,14 @@
-/* ---------- 手柄菜单的外壳：编辑器块手柄（editor/block-menu.ts）与集合表格行手柄（collection/row-menu.ts）共用 ----------
+/* ---------- 手柄菜单的外壳：编辑器块手柄（editor/block-menu.ts）与集合的行菜单（collection/row-menu.ts）共用 ----------
  * 一个挂 document.body 的卡片（.block-menu，样式在 styles/editor-widgets.css）：贴在手柄左侧、竖向对齐手柄中线，
- * 左边放不下翻到右侧；点外部 / Esc / 页面滚动关闭；同一手柄再点 = 关。菜单项左侧带图标格；
+ * 左边放不下翻到右侧；右键弹的从指针处往右下展开。点外部 / Esc / 页面滚动关闭；同一手柄再点 = 关。菜单项左侧带图标格；
  * 「飞出」项（转换、移到…）点一下在主菜单旁弹出 / 收起独立面板（.block-menu-sub），面板项与主菜单项一样点完即关。
  * 菜单内容由调用方在 open 的 build 回调里拼：外壳只管弹层的生命周期、定位与菜单项的统一外观。 */
+import type { ColorName } from '@ramet/shared/md-dialect'
 import { iconSvg, type IconName } from './icons'
 import { motionMs } from './motion'
 
-export type MenuIcon = { svg: IconName } | { text: string }
+/** color = 选项颜色的圆点（选项配色见 --mk-text-*） */
+export type MenuIcon = { svg: IconName } | { text: string } | { color: ColorName }
 export type MenuEntry = { label: string; icon: MenuIcon; run: () => void }
 
 export interface MenuBuilder {
@@ -22,20 +24,29 @@ export interface MenuBuilder {
   alive(): boolean
 }
 
+/** 右键：菜单从指针处展开（视口坐标） */
+export type MenuPoint = { x: number; y: number }
+
 export interface HandleMenu {
-  /** 在 anchor（手柄）旁弹菜单；同一 anchor 已开着 = 关掉 */
-  open(anchor: Element, build: (m: MenuBuilder) => void): void
+  /** 在 anchor（手柄或指针处）弹菜单；同一个手柄已开着 = 关掉 */
+  open(anchor: Element | MenuPoint, build: (m: MenuBuilder) => void): void
   close(): void
   destroy(): void
 }
 
-/** 菜单项左侧的图标格：图标表里的图，或短文字（H1–H3） */
+/** 菜单项左侧的图标格：图标表里的图、短文字（H1–H3），或选项颜色的圆点 */
 export function menuIcon(icon: MenuIcon): HTMLElement {
   const ic = document.createElement('span')
   ic.className = 'block-menu-ic'
   ic.setAttribute('aria-hidden', 'true')
   if ('svg' in icon) ic.innerHTML = iconSvg(icon.svg, 16)
-  else ic.textContent = icon.text
+  else if ('text' in icon) ic.textContent = icon.text
+  else {
+    const dot = document.createElement('i')
+    dot.className = 'block-menu-dot'
+    dot.style.background = `var(--mk-text-${icon.color})`
+    ic.appendChild(dot)
+  }
   return ic
 }
 
@@ -90,9 +101,10 @@ export function createHandleMenu(): HandleMenu {
     window.setTimeout(() => el.remove(), motionMs('--d-1')) // 与 block-menu-out 同一个令牌
   }
 
-  function open(anchor: Element, build: (m: MenuBuilder) => void): void {
+  function open(anchor: Element | MenuPoint, build: (m: MenuBuilder) => void): void {
+    const handle = anchor instanceof Element ? anchor : null
     // 同一手柄再点 = 开关：直接关掉，不做「消失又重弹」的闪烁
-    if (menu && anchor === openedAnchor) {
+    if (menu && handle && handle === openedAnchor) {
       close()
       return
     }
@@ -157,26 +169,26 @@ export function createHandleMenu(): HandleMenu {
 
     // 锚定手柄左侧、菜单竖向居中对齐手柄中线；左边界：全宽页可以盖住侧栏（只守视口），
     // 非全宽守停靠侧栏的右缘。左侧放不下才翻到手柄右侧（再放不下钳回视口内）；上下超出视口就钳回视口内
-    const place = (): void => {
-      const rect = anchor.getBoundingClientRect()
+    const beside = (handle: Element): { left: number; top: number } => {
+      const rect = handle.getBoundingClientRect()
       const width = el.offsetWidth
-      const height = el.offsetHeight
-      const sidebar = anchor.closest('.editor-page.full-width') ? null : document.querySelector('.app:not(.sidebar-collapsed) .sidebar')
+      const sidebar = handle.closest('.editor-page.full-width') ? null : document.querySelector('.app:not(.sidebar-collapsed) .sidebar')
       const minLeft = (sidebar ? sidebar.getBoundingClientRect().right : 0) + 8
       let left = rect.left - 6 - width
       if (left < minLeft) left = rect.right + 6
-      left = Math.max(8, Math.min(left, window.innerWidth - 8 - width))
-      const mid = rect.top + rect.height / 2
-      const top = Math.max(8, Math.min(mid - height / 2, window.innerHeight - 8 - height))
-      el.style.left = `${left}px`
-      el.style.top = `${top}px`
+      return { left, top: rect.top + rect.height / 2 - el.offsetHeight / 2 }
+    }
+    const place = (): void => {
+      const { left, top } = anchor instanceof Element ? beside(anchor) : { left: anchor.x, top: anchor.y }
+      el.style.left = `${Math.max(8, Math.min(left, window.innerWidth - 8 - el.offsetWidth))}px`
+      el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - 8 - el.offsetHeight))}px`
     }
 
     build({ el, item, flyout, place, alive: () => menu === el })
     document.body.appendChild(el)
     place()
     menu = el
-    openedAnchor = anchor
+    openedAnchor = handle
     document.addEventListener('mousedown', onDocMouseDown, true)
     document.addEventListener('touchstart', onDocMouseDown, true)
     document.addEventListener('keydown', onKeyDown, true)

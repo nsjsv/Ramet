@@ -1,7 +1,7 @@
 /* ---------- 格子选区上的批量动作：复制、粘贴、清空 / 剪切、填充、选区编辑（TableView 的 ⌘C / ⌘V / ⌘X / 退格 / 填充柄） ----------
  * 动作只算「格子变更」清单（行、属性、改前、改后；值没变的格不进清单），统一经 applyChanges 写：
  * 属性值按「同一份 set 的行」攒成批（setValuesMany，一次乐观、按上限分批），名称列逐行改名。
- * 清单原样进 TableView 的撤销栈（table/undo.ts）：撤销 = 按「改前」再写一遍。
+ * 清单原样进 TableView 的撤销栈（collection/undo.ts）：撤销 = 按「改前」再写一遍。
  * 粘贴到单选 / 多选时没有的选项名就地新建（写集合文档，同单元格选择器里敲新名字）；状态不新建。
  * 粘贴超出末行：允许续行时把多出来的行作为新行交回调用方建（同 Notion / 表格软件）。 */
 import { idList, isComputedProp, readValue, rowValue, TITLE_PROP_ID, type CollectionProp, type CollectionRow, type PropValue } from '@ramet/shared/collection-model'

@@ -7,6 +7,7 @@
 //   落回原处什么都不发。拖放数据只在 ref 里（同表格拖行），dataTransfer 只带 ROW_DRAG_TYPE
 // · 多选：⌘ / Ctrl 点卡片切换、Shift 连选（卡片上不放勾选框），卡片外的空白处拖动框选，正文列外拖选经 bandSelect 转进来；
 //   选中后出批量操作栏（BulkBar）
+// · 右键卡片出行菜单（row-menu.ts）
 // · 网格末尾「新建」卡片：新行在已加载的窗口里就地输入标题，否则建成后打开它的页面
 // 改变布局的动画（拖动落下、删卡片）用 motion.ts 的 flip()，不做 width / height / margin 过渡。
 import { useMemo, useRef, useState } from 'react'
@@ -21,6 +22,7 @@ import { InBulkSlot } from '../bulk-slot'
 import { useCollectionPages, useRowsWindow, type CollectionHandle } from '../collection-store'
 import { useLoadMore } from '../load-more'
 import { useMarquee } from '../marquee'
+import { openRowMenu, rowMenuPoint, useRowMenu } from '../row-menu'
 import { useEscapeClear, usePruneToWindow, useRowPicking } from '../selection'
 import GalleryCard from './GalleryCard'
 import { CARD_WIDTH, coversOf, galleryDrop, previewOf, type CardRect, type GalleryDropAt } from './gallery-model'
@@ -48,6 +50,7 @@ export default function GalleryView({ handle, schema, view, readOnly, spaceId, o
   const covers = useMemo(() => coversOf(pages), [pages])
   const picking = useRowPicking()
   const { picked, prune, clear } = picking
+  const menu = useRowMenu()
   const [naming, setNaming] = useState<string | null>(null)
   const dragRef = useRef<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
@@ -75,6 +78,7 @@ export default function GalleryView({ handle, schema, view, readOnly, spaceId, o
 
   if (!win) return <div className="collection-empty">{rows.error ? C.notFound : C.loading}</div>
   const cards = win.rows
+  const animate = (run: () => void): void => flip(cardEls(), () => flushSync(run))
 
   /** 网格里的卡片与「新建」卡片：落下 / 删除后它们的位置会变，交给 flip 补位 */
   const cardEls = (): Element[] => [...(gridRef.current?.querySelectorAll('.cl-card, .cl-gallery-add') ?? [])]
@@ -103,7 +107,7 @@ export default function GalleryView({ handle, schema, view, readOnly, spaceId, o
       {marquee.layer}
       {picked.size > 0 && !readOnly && (
         <InBulkSlot>
-          <BulkBar handle={handle} schema={schema} spaceId={spaceId} picked={picked} onClear={clear} animate={(run) => flip(cardEls(), () => flushSync(run))} />
+          <BulkBar handle={handle} schema={schema} spaceId={spaceId} picked={picked} onClear={clear} animate={animate} />
         </InBulkSlot>
       )}
       <div
@@ -147,6 +151,10 @@ export default function GalleryView({ handle, schema, view, readOnly, spaceId, o
             pickable={!readOnly}
             onPick={(shift) => picking.pick(row.id, shift, cards.map((r) => r.id))}
             onOpen={() => onOpenRow(row.id)}
+            onMenu={(e) => {
+              const at = rowMenuPoint(e)
+              if (at) openRowMenu(menu, at, { handle, spaceId, pages, ids: picked.has(row.id) ? [...picked] : [row.id], onOpenRow, onDone: clear, animate })
+            }}
             onRename={(title) => {
               setNaming(null)
               // 只敲了空白 = 没起名：不发改名（改名会触发一次全站页面列表重拉）

@@ -12,7 +12,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { CollectionRow, CollectionSchema, CollectionView } from '@ramet/shared/collection-model'
 import { COPY } from '../../copy'
-import { createHandleMenu } from '../../handle-menu'
 import { Icon } from '../../icons'
 import { flip } from '../../motion'
 import { usePersistentSet } from '../../tree-state'
@@ -23,7 +22,7 @@ import { OptionChip } from '../cells/CellView'
 import { useCollectionPages, useRowsWindow, type CollectionHandle } from '../collection-store'
 import { useLoadMore } from '../load-more'
 import { useMarquee } from '../marquee'
-import { openRowMenu } from '../row-menu'
+import { openRowMenu, useRowMenu } from '../row-menu'
 import { useEscapeClear, usePruneToWindow, useRowPicking } from '../selection'
 import { sectionsOf, type Section } from '../table/table-model'
 import ListRow, { type RowDropHandlers } from './ListRow'
@@ -52,9 +51,7 @@ export default function ListView({ handle, schema, view, readOnly, spaceId, onOp
   const visible = useMemo(() => visibleRows(sections, folded), [sections, folded])
   const picking = useRowPicking()
   const { picked, prune, clear } = picking
-  /** 行手柄菜单（一个列表一份弹层，卸载时关掉） */
-  const [rowMenu] = useState(createHandleMenu)
-  useEffect(() => () => rowMenu.destroy(), [rowMenu])
+  const rowMenu = useRowMenu()
   const pages = useCollectionPages()
   const [naming, setNaming] = useState<string | null>(null)
   const [dropAt, setDropAt] = useState<{ id: string; below: boolean } | null>(null)
