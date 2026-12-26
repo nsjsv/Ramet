@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { CHANNELS_PATH } from '@ramet/shared/collab-channels'
+import { PAGE_OWNER_PARAM } from '@ramet/shared/page-owner'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { getRequestListener } from '@hono/node-server'
@@ -579,7 +580,7 @@ export function startServer(
   server.on('upgrade', (request, socket, head) => {
     // 查会话的那几毫秒里对方可能断线。http 服务交出 socket 时摘掉了自己的监听，没人听的 error 会让整个进程退出
     socket.on('error', () => socket.destroy())
-    const { pathname } = new URL(request.url ?? '/', 'http://localhost')
+    const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost')
     // connector 走独立路径（header token 认证，与浏览器 cookie 认证互不影响）
     if (isConnectorPath(pathname)) {
       connectorUpgrade(wss, pool, hub, desk, request, socket, head)
@@ -603,7 +604,9 @@ export function startServer(
     // 会话查询是异步的，先查完再 handleUpgrade：等待期间 socket 未被写入，不影响后续握手
     userFromRequest(pool, request)
       .then((user) => {
-        if (!user) {
+        // 登录的已经不是这一页的人：不给连，等网页自己换过来（见 @ramet/shared/page-owner）
+        const owner = searchParams.get(PAGE_OWNER_PARAM)
+        if (!user || (owner && owner !== user.id)) {
           socket.destroy()
           return
         }

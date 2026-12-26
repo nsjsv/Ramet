@@ -19,7 +19,7 @@ import { canWritePage, isGuestIn, isSharedToMe, noteSyncKey, useMyShares } from 
 import { Icon } from './icons'
 import { flip, motionMs } from './motion'
 import Login from './Login'
-import { api, setUnauthorizedHandler, type Page, type Space, type User } from './api'
+import { api, setSwitchedUserHandler, setUnauthorizedHandler, type Page, type Space, type User } from './api'
 import { landingPage, lastRoute, lastSpaceId, rememberPage, rememberRoute, rememberSpace } from './last-place'
 import { recordRecentPage } from './recent-pages'
 import { applyPageSync, bindPageSync, createPageSyncer, loadPagesCache, writePagesCache } from './page-sync'
@@ -97,10 +97,21 @@ function AuthProvider({ children }: { children: ReactNode }) {
   })
   const [setupNeeded, setSetupNeeded] = useState(false)
   const [probing, setProbing] = useState(user === null) // 不知道是谁时的 me 探测期：渲染加载态，防闪登录页
-  // 点了退出：打开时问「我是谁」的那次请求晚回来，不能又把人登回去
+  // 点了退出、正在整页换人：晚回来的「我是谁」不能又把人登回去、又换一遍地址
   const left = useRef(false)
+  const drawnFor = useRef(user) // 这一页是给谁画的
+  const entry = useRef(location.pathname + location.search) // 打开网站时的地址；核对完是谁之后换人，回首页
   // 换人的唯一入口：界面状态的记忆先换到这个人名下，再渲染他的界面（组件挂载时就读记忆）
   const setUser = useCallback((next: User | null) => {
+    // 直接从一个人换成另一个人（别的标签页里换了人登录，本机记的还是上一个）：整页从头来。
+    // 就地换的话，地址还停在上一个人的页上，各处内存里也还是他的东西
+    if (next && drawnFor.current && drawnFor.current.id !== next.id) {
+      left.current = true
+      rememberUser(next)
+      window.location.replace(entry.current)
+      return
+    }
+    drawnFor.current = next
     setMemoryOwner(next?.id ?? null)
     rememberUser(next)
     // 和手上的一样就不换：打开时先按上次的画，核对完多半没变，别让整个界面重画一遍
@@ -113,10 +124,14 @@ function AuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       if (!cancelled) setUser(null)
     })
-    api
-      .me()
-      .then((me) => {
+    const check = (): Promise<void> =>
+      api.me().then((me) => {
         if (!cancelled && !left.current) setUser(me)
+      })
+    setSwitchedUserHandler(() => void check().catch((err: unknown) => console.error('who am I:', err)))
+    check()
+      .then(() => {
+        entry.current = '/'
       })
       .catch(() => {
         // 401 说明未登录，探测是否首启（users 空表）；失败按「不需要初始化」处理，走登录页
@@ -133,6 +148,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
       setUnauthorizedHandler(null)
+      setSwitchedUserHandler(null)
     }
   }, [])
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from './api'
+import { api, pageOwner } from './api'
 import { COPY } from './copy'
 import { copyText } from './clipboard'
 import { Icon } from './icons'
@@ -22,7 +22,7 @@ interface AdminUser {
 }
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
+  return fetch(path, { headers: { 'Content-Type': 'application/json', ...pageOwner() }, ...init })
 }
 
 /** 错误响应转提示文案：401/403 一律提示无权限，其余用后端 {error} 或状态码兜底 */

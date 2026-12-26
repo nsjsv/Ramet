@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import type { Pool } from 'pg'
+import { PAGE_OWNER_HEADER, SWITCHED_USER } from '@ramet/shared/page-owner'
 import { withTransaction } from './db.js'
 import { myPersonalSpaceId } from './clone.js'
 import { isIconSourceMime, SELECT_ICON_SOURCE_MIME } from './page-icon.js'
@@ -148,10 +149,18 @@ export async function userFromRequest(pool: Pool, req: IncomingMessage): Promise
 
 // ---------- 中间件 ----------
 
+/** 登录的人和这一页是给谁画的对不上（见 @ramet/shared/page-owner）；没带 = 不是网页发的，不管 */
+const switched = (c: Context, user: AuthUser): Response | null => {
+  const owner = c.req.header(PAGE_OWNER_HEADER)
+  return owner && owner !== user.id ? c.json({ error: SWITCHED_USER, message: '这个浏览器换了人登录，刷新一下再来' }, 409) : null
+}
+
 export function requireAuth(pool: Pool): MiddlewareHandler<AuthEnv> {
   return createMiddleware<AuthEnv>(async (c, next) => {
     const user = await userFromCookieHeader(pool, c.req.header('cookie'))
     if (!user) return c.json({ error: 'unauthorized' }, 401)
+    const stale = switched(c, user)
+    if (stale) return stale
     c.set('user', user)
     await next()
   })
@@ -162,6 +171,8 @@ export function requireAdmin(pool: Pool): MiddlewareHandler<AuthEnv> {
     const user = await userFromCookieHeader(pool, c.req.header('cookie'))
     // 未登录 401、登录但非 admin 403，分开返回，前端好区分跳转
     if (!user) return c.json({ error: 'unauthorized' }, 401)
+    const stale = switched(c, user)
+    if (stale) return stale
     if (user.role !== 'admin') return c.json({ error: 'forbidden' }, 403)
     c.set('user', user)
     await next()

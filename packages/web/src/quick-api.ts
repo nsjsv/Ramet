@@ -3,7 +3,7 @@
 // 开流前的失败是普通 JSON 错误（400/409/429），模型侧的任何失败（含 key 无效）都在流里以 error 事件给出，
 // 所以统一折成 QuickOutcome，调用方只看 ok / code / message。
 
-import { notifyUnauthorized, request } from './api'
+import { notifyUnauthorized, pageOwner, request } from './api'
 import { COPY } from './copy'
 
 export type QuickKind = 'rewrite' | 'draft' | 'composer' | 'code' | 'command' | 'reply'
@@ -180,7 +180,7 @@ export async function streamQuick(body: QuickBody, onDelta: (text: string) => vo
   try {
     res = await fetch('/api/quick', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...pageOwner() },
       body: JSON.stringify(body),
       cache: 'no-store',
       signal,

@@ -12,7 +12,8 @@
     "./collection-model": "./src/collection-model.ts",
     "./collection-query": "./src/collection-query.ts",
     "./inbox-notice": "./src/inbox-notice.ts",
-    "./collab-channels": "./src/collab-channels.ts"
+    "./collab-channels": "./src/collab-channels.ts",
+    "./page-owner": "./src/page-owner.ts"
   },
   "dependencies": {
     "mdast-util-from-markdown": "^2.0.3",

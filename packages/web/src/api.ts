@@ -1,4 +1,6 @@
+import { PAGE_OWNER_HEADER, SWITCHED_USER } from '@ramet/shared/page-owner'
 import type { PlanEntry, RunEntry, RunInfo, TeamState, TurnUsage } from '@ramet/shared/run-model'
+import { signedInAs } from './device-memory'
 
 /** 页面图标：emoji 字符或上传图片的文件 id（展示 URL 由 PageIcon 组件拼）。
  * emoji 优先、图片其次的派生在服务端 page-icon.ts，前端不重复判断 */
@@ -467,6 +469,19 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler
 }
 
+let onSwitchedUser: (() => void) | null = null
+
+/** 登录的已经不是这一页的人（在别的标签页换了人登录）：AuthProvider 注册，换过去 */
+export function setSwitchedUserHandler(handler: (() => void) | null): void {
+  onSwitchedUser = handler
+}
+
+/** 请求头：这一页是给谁画的（见 @ramet/shared/page-owner）。自己写 fetch 的地方也要带 */
+export function pageOwner(): Record<string, string> {
+  const uid = signedInAs()
+  return uid ? { [PAGE_OWNER_HEADER]: uid } : {}
+}
+
 /** 不走 request() 的直连请求（SSE 流等）遇到 401 时通知登录态失效 */
 export function notifyUnauthorized(): void {
   onUnauthorized?.()
@@ -500,7 +515,7 @@ export class ApiError extends Error {
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pageOwner() },
     // REST 端点都是按需重拉：响应不带缓存头会被浏览器启发式缓存，刷新后拿到陈旧 200，统一禁掉
     cache: 'no-store',
     ...init,
@@ -512,6 +527,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null
+    if (body?.error === SWITCHED_USER) onSwitchedUser?.()
     // message 是人话（如「该页面已有 agent 正在生成」），error 是短码（busy/unknown agent）；
     // 展示层直接用 err.message，优先给人话
     throw new ApiError(
@@ -598,7 +614,7 @@ export const api = {
     if (parentId) form.append('parent', parentId)
     // 落在顶层时进我的私人区（有父页时跟父页）
     else if (inPrivate) form.append('private', 'true')
-    const res = await fetch(`/api/spaces/${spaceId}/import`, { method: 'POST', body: form })
+    const res = await fetch(`/api/spaces/${spaceId}/import`, { method: 'POST', headers: pageOwner(), body: form })
     if (res.status === 401) onUnauthorized?.()
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { error?: string } | null
@@ -872,7 +888,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ new_password, current_password: current }),
     }),
-  me: () => request<User>('/api/auth/me'),
+  /** 问的就是现在登录的是谁，不带「这一页是给谁画的」 */
+  me: () => request<User>('/api/auth/me', { headers: {} }),
   /** 设置 / 清除自己的头像：fileId = 已上传的图片（POST /api/files），null = 回到默认头像 */
   setAvatar: (fileId: string | null) =>
     request<{ avatar: string | null }>('/api/auth/avatar', { method: 'PUT', body: JSON.stringify({ file_id: fileId }) }),

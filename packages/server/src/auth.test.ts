@@ -5,6 +5,8 @@ import * as Y from 'yjs'
 import { closePool, getPool, initDb } from './db.js'
 import { startServer } from './index.js'
 import { hashPassword, SESSION_COOKIE } from './auth.js'
+import { CHANNELS_PATH } from '@ramet/shared/collab-channels'
+import { PAGE_OWNER_HEADER, PAGE_OWNER_PARAM, SWITCHED_USER } from '@ramet/shared/page-owner'
 import { migrateAgain, truncateAll } from './test-helpers.js'
 
 // 测试必须显式指向测试库（如 ramet_test），防止误写开发库
@@ -817,3 +819,22 @@ test('initDb 幂等:重复执行不炸、不重复建结构', async () => {
   expect(cols.rowCount).toBe(1)
 })
 
+test('别的标签页换了人登录：上一个人的旧页面读写都不照办，协同也连不上', async () => {
+  const alice = await insertUser('alice', 'alice-pass-1')
+  const bob = await insertUser('bob', 'bob-pass-1')
+  const { cookie } = await login('bob', 'bob-pass-1')
+  const from = (owner: string) => ({ cookie: cookie!, [PAGE_OWNER_HEADER]: owner, 'content-type': 'application/json' })
+  const stale = await fetch(`${base}/api/pages`, { method: 'POST', headers: from(alice), body: '{}' })
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toMatchObject({ error: SWITCHED_USER })
+  expect((await fetch(`${base}/api/spaces`, { headers: from(bob) })).status).toBe(200)
+  expect((await pool.query('SELECT 1 FROM pages WHERE owner_id = $1', [bob])).rowCount).toBe(0)
+  const dial = (owner: string): Promise<string> => {
+    const { promise, resolve } = Promise.withResolvers<string>()
+    const ws = new WebSocket(`ws://127.0.0.1:${s.port}${CHANNELS_PATH}?${PAGE_OWNER_PARAM}=${owner}`, { headers: { cookie: cookie! } })
+    ws.on('open', () => (resolve('连上'), ws.close()))
+    ws.on('error', () => resolve('不给连'))
+    return promise
+  }
+  expect([await dial(alice), await dial(bob)]).toEqual(['不给连', '连上'])
+})

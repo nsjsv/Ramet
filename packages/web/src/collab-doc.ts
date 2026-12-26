@@ -5,10 +5,17 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import { Channel, ChannelPool, CHANNELS_PATH, type Wire } from '@ramet/shared/collab-channels'
-import { onMemoryOwner } from './device-memory'
+import { PAGE_OWNER_PARAM } from '@ramet/shared/page-owner'
+import { onMemoryOwner, signedInAs } from './device-memory'
 
 /** dev 走 vite 代理，线上同源直连：一律按 location.host 推导 */
-const pool = new ChannelPool(() => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${CHANNELS_PATH}`) as Wire)
+const pool = new ChannelPool(() => {
+  const url = new URL(CHANNELS_PATH, location.href)
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const uid = signedInAs()
+  if (uid) url.searchParams.set(PAGE_OWNER_PARAM, uid)
+  return new WebSocket(url) as Wire
+})
 
 // 连接认的是建立那一刻登录的人：换了人，整条重建
 onMemoryOwner(() => pool.reset())

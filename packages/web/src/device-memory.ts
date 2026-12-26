@@ -10,6 +10,9 @@ const ownerListeners = new Set<() => void>()
 
 export const memoryOwner = (): string => owner
 
+/** 这一页是给谁画的；没登录（公开页、登录页）是 null */
+export const signedInAs = (): string | null => (owner === NOBODY ? null : owner)
+
 /** 实际存的键。只有要认 storage 事件的地方才需要它 */
 export const memoryKey = (key: string): string => `ramet/${owner}/${key}`
 

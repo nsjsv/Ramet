@@ -9,6 +9,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import type { Node as ProsemirrorNode } from '@milkdown/kit/prose/model'
 import type { NodeViewConstructor } from '@milkdown/kit/prose/view'
+import { pageOwner } from '../api'
 import { COPY } from '../copy'
 import { formatSize } from './attachment'
 import { directUrl } from '../file-fallback'
@@ -42,7 +43,7 @@ export async function uploadFile(file: File, onProgress?: (ratio: number) => voi
 }
 
 async function postWithFetch(form: FormData): Promise<{ status: number; body: unknown }> {
-  const res = await fetch('/api/files', { method: 'POST', body: form })
+  const res = await fetch('/api/files', { method: 'POST', headers: pageOwner(), body: form })
   return { status: res.status, body: await res.json().catch(() => null) }
 }
 
@@ -50,6 +51,7 @@ function postWithProgress(form: FormData, onProgress: (ratio: number) => void): 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/files')
+    for (const [name, value] of Object.entries(pageOwner())) xhr.setRequestHeader(name, value)
     xhr.responseType = 'json'
     xhr.upload.addEventListener('progress', (e) => {
       if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
