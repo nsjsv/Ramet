@@ -20,8 +20,9 @@ import { getMimeType } from 'hono/utils/mime'
 
 /** 归 server 自己的路径（REST、三条 WebSocket、外部 AI 的 MCP 与授权元数据），不当静态文件找 */
 const SERVER_PATHS = ['/api', '/collab', '/term', '/connector', '/mcp', '/.well-known']
-/** 授权页：点一下「允许」就把空间交出去，不许别的页面把它套在框里骗点击（端口预览与 Ramet 同站，登录 cookie 跟得进框里） */
-const NEVER_FRAMED = '/oauth/authorize'
+/** 登录后的界面不许别的站点套在框里骗点击（端口预览与 Ramet 同站，登录 cookie 跟得进框里）；公开页让人嵌 */
+const FRAMEABLE = '/p/'
+const ENTRY = '/index.html'
 const IMMUTABLE_PREFIXES = ['/assets/', '/twemoji/']
 const IMMUTABLE_FILES = ['/twemoji-sprite-64.png']
 const LONG = 'public, max-age=31536000, immutable'
@@ -134,13 +135,13 @@ export function webStatic(root: string): MiddlewareHandler {
     if (immutable && new URL(c.req.url).search !== '') return notFound(c)
 
     const found = await findFile(base, path)
-    if (found) return send(c, found, immutable ? LONG : REVALIDATE)
+    if (found && path !== ENTRY) return send(c, found, immutable ? LONG : REVALIDATE)
     if (immutable) return notFound(c)
     // SPA fallback：前端路由（/page/:id、/p/…）都落到入口页
-    const index = await findFile(base, '/index.html')
+    const index = await findFile(base, ENTRY)
     if (!index) return next()
     const page = await send(c, index, REVALIDATE)
-    if (path === NEVER_FRAMED) page.headers.set('X-Frame-Options', 'DENY')
+    if (!path.startsWith(FRAMEABLE)) page.headers.set('X-Frame-Options', 'DENY')
     return page
   }
 }

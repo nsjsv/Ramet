@@ -1,6 +1,9 @@
 // ---------- 失败次数限速（进程内）----------
 // 给「重输登录密码」这类敏感确认用：同一个键（用户 id）在窗口内失败 max 次后，窗口结束前一律拒绝，连正确密码也拒，
-// 否则限速形同虚设。登录接口本身没有限速。单进程内存计数，重启清零。
+// 否则限速形同虚设。验证本身是异步的地方先记一次、对了再清零，否则同时发来的一批都能过检查。单进程内存计数，重启清零。
+
+/** 键最多记这么多：来源地址能伪造，不封顶的话换着地址试就能把内存撑大。满了丢最早记下的 */
+const KEYS_MAX = 10_000
 
 export class FailureLimiter {
   private failures = new Map<string, number[]>()
@@ -22,6 +25,7 @@ export class FailureLimiter {
     const recent = this.recent(key, now)
     recent.push(now)
     this.failures.set(key, recent)
+    if (this.failures.size > KEYS_MAX) this.failures.delete(this.failures.keys().next().value!)
   }
 
   /** 成功后清零 */

@@ -182,6 +182,16 @@ export async function setupPage(): Promise<{ cookie: string; pageId: string }> {
 
 /** port 缺省连本文件起的服务；「重启」类测试另起一份服务时传它的端口 */
 export async function connectDoc(pageId: string, cookie: string, port = s.port): Promise<HocuspocusProvider> {
+  const provider = openDoc(pageId, cookie, port)
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('provider 同步超时')), 10_000)
+    provider.on('synced', () => { clearTimeout(t); resolve() })
+  })
+  return provider
+}
+
+/** 只管去连，不等连上（会被拒绝的连接等不到 synced） */
+export function openDoc(pageId: string, cookie: string, port = s.port): HocuspocusProvider {
   const wsProvider = new HocuspocusProviderWebsocket({
     url: `ws://127.0.0.1:${port}/collab`,
     WebSocketPolyfill: class extends WebSocket {
@@ -195,11 +205,9 @@ export async function connectDoc(pageId: string, cookie: string, port = s.port):
     websocketProvider: wsProvider,
     name: `page:${pageId}`,
     token: 'test',
+    // 缺省会在同一个进程里互通（浏览器里是同一个人的几个标签页）：测试里两条连接是两个人，得只经服务端
+    broadcast: false,
     quiet: true,
-  })
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('provider 同步超时')), 10_000)
-    provider.on('synced', () => { clearTimeout(t); resolve() })
   })
   return provider
 }

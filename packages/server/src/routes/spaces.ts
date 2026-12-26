@@ -3,7 +3,6 @@ import { Hono, type Context } from 'hono'
 import type { Pool } from 'pg'
 import { withTransaction } from '../db.js'
 import { purgeSpace } from '../page-purge.js'
-import { SELECT_SUBTREE_ALL } from '../page-trash.js'
 import { requireAuth, USERNAME_MAX, type AuthEnv, type AuthUser } from '../auth.js'
 import { deleteMemberConnectors } from '../agents/connectors.js'
 import { SPACE_AI_DEFAULT_NAME, SPACE_AI_JOIN } from '../agents/space-ai.js'
@@ -107,12 +106,12 @@ function canAdminister(user: AuthUser, space: { owner_id: string }): boolean {
 // GET 与邀请创建/撤销/预览不通知。
 // dropConnectors:成员被移出空间 / 降为只读 / 空间被删时,他在该空间接入的机器已在库里删掉,这里断开它们的在线连接
 // (注入 hub.closeOne,测试可不传保持原签名)。reason 是给 connector 的断开原因。
-// sharesCleared:成员被移出 / 退出时他在该空间收到的分享已删,这些页(分享的根连同子树)要提醒收件箱、断开协同连接
+// sharesCleared:成员被移出 / 退出时他在该空间收到的分享已删,收件箱里的分享条目少了
 export function spacesRoutes(
   pool: Pool,
   notify?: () => void,
   dropConnectors?: (connectorIds: string[], reason: string) => void,
-  sharesCleared?: (pageIds: string[]) => void,
+  sharesCleared?: () => void,
 ) {
   const app = new Hono<AuthEnv>()
   // 全族路由都要求登录,鉴权统一挂全量
@@ -210,11 +209,11 @@ export function spacesRoutes(
     // 在线连接在提交后断开。退出空间 = 他的机器不再属于这个空间,分享给他的页也不再给他(移除就是彻底移除,不留成访客)
     const { dropped, shared } = await withTransaction(pool, async (client) => {
       await client.query(DELETE_MEMBER, [id, targetId])
-      const shared = (await client.query<{ page_id: string }>(DELETE_SHARES_IN_SPACE, [id, targetId])).rows.map((r) => r.page_id)
+      const shared = ((await client.query(DELETE_SHARES_IN_SPACE, [id, targetId])).rowCount ?? 0) > 0
       return { dropped: await deleteMemberConnectors(client, id, targetId), shared }
     })
     dropConnectors?.(dropped, '已不是空间成员')
-    if (shared.length > 0) sharesCleared?.((await pool.query<{ id: string }>(SELECT_SUBTREE_ALL, [shared])).rows.map((r) => r.id))
+    if (shared) sharesCleared?.()
     notify?.()
     return c.json({})
   })

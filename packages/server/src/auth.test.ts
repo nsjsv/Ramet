@@ -156,10 +156,55 @@ test('登录滚动会话:带着旧 token 再登录,旧 token 作废', async () =
     body: JSON.stringify({ username: 'alice', password: 'pw-a' }),
   })
   expect(second.status).toBe(200)
-  const rows = await pool.query('SELECT token FROM sessions')
-  expect(rows.rowCount).toBe(1)
-  const oldToken = first.cookie!.split('=')[1]!
-  expect((rows.rows as { token: string }[]).some((r) => r.token === oldToken)).toBe(false)
+  expect((await pool.query('SELECT token FROM sessions')).rowCount).toBe(1)
+  expect((await fetch(`${base}/api/auth/me`, { headers: { cookie: first.cookie! } })).status).toBe(401)
+})
+
+test('会话:库里不存令牌本身;满 30 天服务端就不认,不管浏览器还带不带;旧库里的明文令牌升级后照样能用', async () => {
+  await insertUser('alice', 'pw-a')
+  const { cookie } = await login('alice', 'pw-a')
+  const token = cookie!.split('=')[1]!
+  const me = async () => (await fetch(`${base}/api/auth/me`, { headers: { cookie: cookie! } })).status
+  const stored = (await pool.query<{ token: string }>('SELECT token FROM sessions')).rows
+  expect(stored).toHaveLength(1)
+  expect(stored[0]!.token).not.toContain(token)
+
+  await pool.query('UPDATE sessions SET token = $1', [token])
+  expect(await me()).toBe(401)
+  await initDb(pool)
+  await initDb(pool)
+  expect(await me()).toBe(200)
+
+  await pool.query("UPDATE sessions SET created_at = (now() - interval '29 days')::text")
+  expect(await me()).toBe(200)
+  await pool.query("UPDATE sessions SET created_at = (now() - interval '31 days')::text")
+  expect(await me()).toBe(401)
+})
+
+test('反复试密码:同一处连错 10 次就拦下,密码对了也不放;别处登录不受影响;一起发来的也拦得住', async () => {
+  await insertUser('alice', 'pw-a')
+  const attempt = (password: string, from: string) =>
+    fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': from }, body: JSON.stringify({ username: 'alice', password }) }).then((r) => r.status)
+  const burst = await Promise.all(Array.from({ length: 30 }, () => attempt('wrong', '203.0.113.7')))
+  expect(burst.filter((s) => s === 401)).toHaveLength(10)
+  expect(burst.filter((s) => s === 429)).toHaveLength(20)
+  expect(await attempt('pw-a', '203.0.113.7')).toBe(429)
+  expect(await attempt('pw-a', '203.0.113.8')).toBe(200)
+})
+
+test('改密码要先填对现在的密码;改完别处的登录作废,这一处留着', async () => {
+  await insertUser('alice', 'pw-a')
+  const here = await login('alice', 'pw-a')
+  const elsewhere = await login('alice', 'pw-a')
+  const change = (body: unknown) =>
+    fetch(`${base}/api/auth/change-password`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: here.cookie! }, body: JSON.stringify(body) }).then((r) => r.status)
+  const me = async (cookie: string) => (await fetch(`${base}/api/auth/me`, { headers: { cookie } })).status
+  expect(await change({ new_password: 'brand-new-1' })).toBe(403)
+  expect(await change({ new_password: 'brand-new-1', current_password: 'nope' })).toBe(403)
+  expect(await me(elsewhere.cookie!)).toBe(200)
+  expect(await change({ new_password: 'brand-new-1', current_password: 'pw-a' })).toBe(200)
+  expect(await me(here.cookie!)).toBe(200)
+  expect(await me(elsewhere.cookie!)).toBe(401)
 })
 
 test('畸形 cookie(非法百分号编码)按原值处理,会话 miss 返回 401 而非 500', async () => {

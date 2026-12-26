@@ -54,11 +54,10 @@ export async function nextArea(
   return { owner, changed: true }
 }
 
-/** 换区写进库之后：挪进了私人区，清掉这一页上的分享、整棵子树从目录树里摘掉、断开这些页上的协同连接（看得到的人自动重连，看不到的在 onConnect 被拒） */
-export async function areaChanged(pool: Pool, pageId: string, owner: string | null, dropAccess?: (pageIds: string[]) => void): Promise<void> {
+/** 换区写进库之后：挪进了私人区，清掉这一页上的分享、整棵子树从目录树里摘掉 */
+export async function areaChanged(pool: Pool, pageId: string, owner: string | null): Promise<void> {
   if (owner === null) return
   await pool.query(CLEAR_SHARES, [pageId])
   const ids = (await pool.query<{ id: string }>(SELECT_SUBTREE_ALL, [[pageId]])).rows.map((r) => r.id)
   await pool.query(UNMOUNT, [ids])
-  dropAccess?.(ids)
 }

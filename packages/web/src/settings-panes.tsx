@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, type User } from './api'
+import { api, ApiError, type User } from './api'
 import { AgentBadgeView } from './agent-marks'
 import { Avatar } from './Avatar'
 import { COPY } from './copy'
@@ -107,13 +107,14 @@ function ProfileCard({ user, onAvatarChange }: { user: User; onAvatarChange: (av
 }
 
 function PasswordCard() {
+  const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
-  const valid = passwordError(password, confirm) === null
+  const valid = current !== '' && passwordError(password, confirm) === null
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -127,12 +128,13 @@ function PasswordCard() {
     setError(null)
     setDone(false)
     try {
-      await api.changePassword(password)
+      await api.changePassword(password, current)
+      setCurrent('')
       setPassword('')
       setConfirm('')
       setDone(true)
     } catch (err) {
-      setError(err instanceof TypeError ? '无法连接服务器' : '修改失败，请重试')
+      setError(err instanceof TypeError ? '无法连接服务器' : err instanceof ApiError && (err.status === 403 || err.status === 429) ? err.message : '修改失败，请重试')
     } finally {
       setSubmitting(false)
     }
@@ -141,6 +143,16 @@ function PasswordCard() {
   return (
     <Card title="修改密码">
       <form className="set-form" onSubmit={(e) => void submit(e)}>
+        <label className="set-field">
+          <span>现在的密码</span>
+          <input
+            className="admin-field"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </label>
         <label className="set-field">
           <span>新密码（至少 {PASSWORD_MIN} 位）</span>
           <input

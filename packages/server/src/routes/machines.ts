@@ -237,9 +237,9 @@ export function machinesRoutes(
         { 'Retry-After': String(retryAfterSec) },
       )
     }
+    limiter.fail(user.id)
     const me = (await pool.query<{ password: string }>(SELECT_PASSWORD, [user.id])).rows[0]
-    if (!me || !verifyPassword(body.password, me.password)) {
-      limiter.fail(user.id)
+    if (!me || !(await verifyPassword(body.password, me.password))) {
       return c.json({ error: 'wrong password', message: '登录密码不对' }, 403)
     }
     limiter.reset(user.id)

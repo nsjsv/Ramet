@@ -1,4 +1,5 @@
 import { Hocuspocus, type Extension, type onConnectPayload } from '@hocuspocus/server'
+import { LiveAccess, type LiveLink } from './live-access.js'
 import * as Y from 'yjs'
 import type { Pool, PoolClient } from 'pg'
 import { withTransaction } from './db.js'
@@ -410,8 +411,32 @@ export const CONTROL_DOC_NAME = 'control:global'
 // 树 / 空间变更通知：向 control:global 的所有连接广播 'changed'（客户端以此触发刷新）。
 // 没人连 control:global 时 documents 里没有该文档，静默跳过；fire and forget，
 // broadcastStateless 是同步 void，广播失败不阻断路由主流程
+// 谁看得到哪页也跟着树变（移出成员、分享、换区、删页都走这一条），开着的连接随即重判
 export function notifyPagesChanged(hocuspocus: Hocuspocus): void {
   hocuspocus.documents.get(CONTROL_DOC_NAME)?.broadcastStateless('changed')
+  void liveAccess.get(hocuspocus)?.recheck()
+}
+
+const liveAccess = new WeakMap<Hocuspocus, LiveAccess>()
+/** 这个实例上所有开着的连接（live-access.ts）；事件流、终端也登记在它这里 */
+export const liveAccessOf = (hocuspocus: Hocuspocus): LiveAccess => liveAccess.get(hocuspocus)!
+
+/** 连接上带的上下文：升级时定（index.ts），服务端自己的直连写入（createDocWriter）没有 session */
+export type CollabContext = { user?: AuthUser; session?: string; actor?: { kind?: string; agent?: string | null } }
+
+/** 同 Hocuspocus 自己的「重置连接」：客户端会在同一条连接上重开这个文档，onConnect 按新的权限判 */
+const REOPEN = { code: 4205, reason: 'Reset Connection' }
+
+/** 浏览器开着的每个协同文档各一条；AI 写文档用的机器人连接不算 */
+function openDocs(hocuspocus: Hocuspocus): LiveLink[] {
+  return [...hocuspocus.documents.values()].flatMap((doc) =>
+    [...doc.connections.values()].flatMap(({ connection }) => {
+      const { user, session, actor } = connection.context as CollabContext
+      if (!user || session === undefined || actor?.kind === 'agent') return []
+      const pageId = PAGE_DOC_NAME.exec(doc.name)?.[1] ?? null
+      return [{ session, userId: user.id, pageId, readOnly: Boolean(connection.readOnly), drop: () => connection.close(REOPEN) }]
+    }),
+  )
 }
 
 // agent 目录变更通知（'agents'）：catalog 是本机 agents 配置加在线 connector 上报的 agents，
@@ -461,6 +486,15 @@ export async function drainDocWrites(hocuspocus: Hocuspocus): Promise<void> {
   while (pending && pending.size > 0) await Promise.allSettled([...pending])
 }
 
+/** 登录在 ws 升级时就认过了，浏览器不发令牌。库收到令牌消息会立刻去建连接，不等 onConnect 查完库：页面正有人开着时
+ *  （不再走 onLoadDocument），谁带个令牌来都能抢在被拒之前读到全文、写进东西，只读成员拿到的也是能写的连接。
+ *  所以令牌那条路（onAuthenticate）跑同一道闸；但有了这个钩子，库就要求每条连接都先发令牌，不发的一直等着，这里说不要求 */
+class CollabHub extends Hocuspocus {
+  override get requiresAuthentication(): boolean {
+    return false
+  }
+}
+
 /** extensions：额外的 Hocuspocus 扩展（集合的属性投影器，见 collections/projector.ts）。扩展的钩子排在下面这些
  *  配置钩子之前跑，所以要「文档已加载完」的扩展用 afterLoadDocument，不用 onLoadDocument */
 export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocuspocus {
@@ -479,7 +513,23 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
   // 只对真有变更的文档做自动快照：onChange 才置脏，纯打开 / 关闭不产生版本。
   // WeakSet 按 Y.Doc 实例跟踪，文档 unload 后实例被回收，无需清理
   const dirtyDocs = new WeakSet<Y.Doc>()
-  hub = new Hocuspocus({
+  // 连接闸：首条消息触发（此时才带 doc 名），非成员 / 页面不存在一律拒连（4403）；
+  // viewer 把 connection.readOnly 置真，Hocuspocus 在只读连接上直接丢弃客户端
+  // 的 SyncStep2 / Update，无需自己拦 onChange。payload 是浅拷贝，
+  // 但 connection 对象是共享引用，改它才传得到后续 createConnection。
+  // control:global 无内容、无归属概念，已认证即放行
+  const admit = async (payload: Pick<onConnectPayload, 'context' | 'connection' | 'documentName'>): Promise<void> => {
+    const { user } = payload.context as CollabContext
+    if (!user) throw new Error('unauthorized')
+    if (payload.documentName === CONTROL_DOC_NAME) return
+    const pageId = PAGE_DOC_NAME.exec(payload.documentName)?.[1]
+    if (!pageId) throw new Error('unauthorized')
+    const role = await pageAccess(pool, pageId, user)
+    if (!role) throw new Error('forbidden')
+    // 过程页也是协同文档（正文在归档时落好）：成员可改，viewer 只读，与普通页面同一条闸
+    if (role === 'viewer') payload.connection.readOnly = true
+  }
+  hub = new CollabHub({
     // 传副本：Hocuspocus 会就地排序并把下面的配置钩子 push 进这个数组
     extensions: [...extensions],
     // v2.15 里每条文档增量的钩子是 onChange（payload.update 即原始增量），
@@ -488,7 +538,7 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
     // user 是编辑者会话；actor 只有机器人客户端会带（升级时核过密钥）。记下来供快照归属。
     async onChange({ document, documentName, update, context }) {
       dirtyDocs.add(document)
-      const ctx = context as { user?: AuthUser; actor?: { kind?: string; agent?: string | null } }
+      const ctx = context as CollabContext
       if (ctx.user) {
         const kind = ctx.actor?.kind === 'agent' ? 'agent' : 'user'
         noteEditor(document, {
@@ -499,25 +549,11 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
       }
       await append(documentName, update)
     },
-    async onConnect(payload: onConnectPayload) {
-      // 连接闸：首条消息触发（此时才带 doc 名），非成员 / 页面不存在一律拒连（4403）；
-      // viewer 把 connection.readOnly 置真，Hocuspocus 在只读连接上直接丢弃客户端
-      // 的 SyncStep2 / Update，无需自己拦 onChange。payload 是浅拷贝，
-      // 但 connection 对象是共享引用，改它才传得到后续 createConnection。
-      // control:global 无内容、无归属概念，已认证即放行
-      const user = (payload.context as { user?: AuthUser }).user
-      if (!user) throw new Error('unauthorized')
-      if (payload.documentName === CONTROL_DOC_NAME) return
-      const pageId = PAGE_DOC_NAME.exec(payload.documentName)?.[1]
-      if (!pageId) throw new Error('unauthorized')
-      const role = await pageAccess(pool, pageId, user)
-      if (!role) throw new Error('forbidden')
-      // 过程页也是协同文档（正文在归档时落好）：成员可改，viewer 只读，与普通页面同一条闸
-      if (role === 'viewer') payload.connection.readOnly = true
-    },
+    onConnect: admit,
+    onAuthenticate: admit,
     async onLoadDocument({ context, document, documentName }) {
       // 归属校验是内容下发的总闸：未认证 context、doc 名不合规、页面不存在、
-      // 非成员（任意角色皆放行，viewer 降级到 onConnect 里做只读），
+      // 非成员（任意角色皆放行，viewer 降级到 admit 里做只读），
       // 一律抛错，Hocuspocus 会随之断开该连接（4403）。
       // control:global 没有可加载的内容，已认证即放行
       const user = (context as { user?: AuthUser }).user
@@ -598,6 +634,8 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
     },
   })
   if (!hub) throw new Error('hocuspocus 未建好')
-  docWrites.set(hub, pending)
+  const instance = hub
+  docWrites.set(instance, pending)
+  liveAccess.set(instance, new LiveAccess(pool, () => openDocs(instance)))
   return hub
 }

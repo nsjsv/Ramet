@@ -221,12 +221,12 @@ test('同一内容传两次:响应 id 相同,files 表仍 1 行,磁盘只有一�
 
   // 第二次上传同内容:磁盘零新文件(目录快照比对,不按 id 前缀过滤 —— 新落盘会是新 id)
   const diskBefore = readdirSync(uploadDir)
-  const second = await upload(alice, new File([png], 'b.png', { type: 'image/png' }))
+  const second = await upload(alice, new File([png], 'a.png', { type: 'image/png' }))
   expect(second.status).toBe(201)
   const b = second.body as UploadBody
   expect(readdirSync(uploadDir)).toEqual(diskBefore)
 
-  // 复用行:两次响应同一个 id/url/display;名字保留首次上传者的
+  // 复用行:两次响应同一个 id/url/display
   expect(b.id).toBe(a.id)
   expect(b.url).toBe(a.url)
   expect(b.display).toBe(a.display)
@@ -255,24 +255,41 @@ test('不同内容各自落盘:互不命中查重', async () => {
   expect(await (await fetch(`${base}${(b.body as UploadBody).url}`)).text()).toBe('content-two')
 })
 
-test('名字不同内容相同:命中复用(跨用户也一样,返回已有行不新增)', async () => {
+test('内容相同、名字不同:各存一份,不把先传的人起的文件名告诉后传的人', async () => {
   await insertUser('alice', 'pw-a')
   await insertUser('bob', 'pw-b')
   const alice = await login('alice', 'pw-a')
   const bob = await login('bob', 'pw-b')
 
-  const payload = '同内容不同名,只看内容指纹'
-  const first = await upload(alice, new File([payload], '原始名.txt', { type: 'text/plain' }))
-  const second = await upload(bob, new File([payload], '改名了.txt', { type: 'text/plain' }))
-  expect(first.status).toBe(201)
-  expect(second.status).toBe(201)
-  const a = first.body as UploadBody
-  const b = second.body as UploadBody
+  const payload = '两个人手里碰巧是同一份文件'
+  const a = (await upload(alice, new File([payload], '给张三的辞退通知.txt', { type: 'text/plain' }))).body as UploadBody
+  const b = (await upload(bob, new File([payload], '附件.txt', { type: 'text/plain' }))).body as UploadBody
+  expect(b.name).toBe('附件.txt')
+  expect(b.id).not.toBe(a.id)
+  expect((await fetch(`${base}${b.url}`)).headers.get('content-disposition')).toContain(encodeURIComponent('附件.txt'))
+})
 
-  // 复用已有行:id 相同,名字是首次上传者的(内容一致,下载名不同属可接受偏差)
-  expect(b.id).toBe(a.id)
-  expect(b.name).toBe('原始名.txt')
-  expect(await countFiles()).toBe(1)
-  // 磁盘也只有首次那一份
-  expect(readdirSync(uploadDir).filter((f) => f.startsWith(a.id))).toEqual([a.id])
+// ---------- 别人传上来的东西不能在本站的域名下跑 ----------
+
+test('网页、svg 里的脚本拿不到看的人的登录:网页只能下载,别的打开也关在沙箱里', async () => {
+  await insertUser('alice', 'pw-a')
+  const alice = await login('alice', 'pw-a')
+  const evil = '<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("/api/pages")</script></svg>'
+  const get = async (name: string, type: string, body = evil) => {
+    const res = await upload(alice, new File([body], name, { type }))
+    return (await fetch(`${base}${(res.body as UploadBody).url}`)).headers
+  }
+  for (const type of ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/xml', 'application/javascript', '']) {
+    const headers = await get(`x-${type.length}.bin`, type)
+    expect(headers.get('content-disposition'), type).toMatch(/^attachment;/)
+    expect(headers.get('content-security-policy'), type).toMatch(/(^|; )sandbox$/)
+    expect(headers.get('x-content-type-options'), type).toBe('nosniff')
+  }
+  const svg = await get('x.svg', 'image/svg+xml')
+  expect(svg.get('content-disposition')).toMatch(/^inline;/)
+  expect(svg.get('content-security-policy')).toMatch(/(^|; )sandbox$/)
+  // PDF 在标签页里照样能看：浏览器自带的阅读器进不了沙箱
+  const pdf = await get('x.pdf', 'application/pdf', '%PDF-1.4')
+  expect(pdf.get('content-disposition')).toMatch(/^inline;/)
+  expect(pdf.get('content-security-policy')).toBeNull()
 })

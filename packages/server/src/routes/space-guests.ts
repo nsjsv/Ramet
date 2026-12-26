@@ -12,7 +12,6 @@
 import { Hono, type Context } from 'hono'
 import type { Pool } from 'pg'
 import { requireAuth, type AuthEnv } from '../auth.js'
-import { SELECT_SUBTREE_ALL } from '../page-trash.js'
 import { roleInSpace } from './pages.js'
 import { DELETE_SHARES_IN_SPACE } from './spaces.js'
 
@@ -52,10 +51,9 @@ export type SpaceGuestsDeps = {
   pool: Pool
   notify?: () => void
   poke?: () => void
-  dropAccess?: (pageIds: string[]) => void
 }
 
-export function spaceGuestRoutes({ pool, notify, poke, dropAccess }: SpaceGuestsDeps) {
+export function spaceGuestRoutes({ pool, notify, poke }: SpaceGuestsDeps) {
   const app = new Hono<AuthEnv>()
   const auth = requireAuth(pool)
 
@@ -111,11 +109,9 @@ export function spaceGuestRoutes({ pool, notify, poke, dropAccess }: SpaceGuests
     if (gate instanceof Response) return gate
     const target = c.req.param('userId')
     if ((await roleInSpace(pool, { id: target, role: 'user' }, gate.id)) !== null) return c.json({ error: 'is a member' }, 400)
-    const roots = (await pool.query<{ page_id: string }>(DELETE_SHARES_IN_SPACE, [gate.id, target])).rows.map((r) => r.page_id)
-    if (roots.length === 0) return c.json({ error: 'guest not found' }, 404)
+    if (!(await pool.query(DELETE_SHARES_IN_SPACE, [gate.id, target])).rowCount) return c.json({ error: 'guest not found' }, 404)
     notify?.()
     poke?.()
-    dropAccess?.((await pool.query<{ id: string }>(SELECT_SUBTREE_ALL, [roots])).rows.map((r) => r.id))
     return c.json({})
   })
 

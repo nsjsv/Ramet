@@ -60,6 +60,11 @@ describe('webStatic', () => {
     }
   })
 
+  test('登录后的界面不许别的站点套进框里，公开页可以', async () => {
+    for (const path of ['/', '/index.html', '/page/123', '/oauth/authorize']) expect((await app.request(path)).headers.get('x-frame-options'), path).toBe('DENY')
+    expect((await app.request('/p/some-slug')).headers.get('x-frame-options')).toBeNull()
+  })
+
   test('长缓存路径：一年 immutable；带查询串 404；缺文件 404 不落 SPA', async () => {
     for (const path of ['/assets/index-abc.js', '/twemoji/1f600.svg', '/twemoji-sprite-64.png']) {
       const res = await app.request(path)

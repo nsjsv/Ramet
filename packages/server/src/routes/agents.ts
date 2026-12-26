@@ -56,8 +56,10 @@ import { ForbiddenError } from '../agents/posture.js'
 import { QueueBadRequestError, QueueForbiddenError } from '../agents/send-queue.js'
 import { TeamPlanError } from '../agents/team-plan.js'
 import { isToolProfile } from '../agents/tool-profile.js'
+import type { LiveAccess } from '../live-access.js'
+import { sessionOf } from '../session.js'
 
-export function agentsRoutes(pool: Pool, manager: AgentManager) {
+export function agentsRoutes(pool: Pool, manager: AgentManager, live: LiveAccess) {
   const app = new Hono<AuthEnv>()
   app.use('*', requireAuth(pool))
 
@@ -370,12 +372,16 @@ export function agentsRoutes(pool: Pool, manager: AgentManager) {
         stream.writeSSE({ data: '', event: 'ping' }).catch(() => undefined)
       }, 15_000)
       heartbeat.unref?.()
-      stream.onAbort(() => {
-        clearInterval(heartbeat)
-        unsubscribe()
+      // streamSSE 回调返回即关流，这里挂住保持长连接：浏览器断开、或者这个人看不到这一页了才往下走
+      await new Promise<void>((resolve) => {
+        const untrack = live.track({ session: sessionOf(c.req.header('cookie')), userId: user.id, pageId, drop: resolve })
+        stream.onAbort(() => {
+          untrack()
+          resolve()
+        })
       })
-      // streamSSE 回调返回即关流，这里挂住保持长连接，靠 abort 退出
-      await new Promise<void>(() => undefined)
+      clearInterval(heartbeat)
+      unsubscribe()
     })
   })
 

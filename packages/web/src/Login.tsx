@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, type User } from './api'
+import { api, ApiError, type User } from './api'
 
 export default function Login({ onSuccess }: { onSuccess: (user: User) => void }) {
   const [username, setUsername] = useState('')
@@ -19,8 +19,8 @@ export default function Login({ onSuccess }: { onSuccess: (user: User) => void }
       onSuccess(user)
       navigate('/', { replace: true })
     } catch (err) {
-      // request() 只会对登录接口抛网络 TypeError 或 4xx Error；4xx 即凭据不对
-      setError(err instanceof TypeError ? '无法连接服务器' : '用户名或密码错误')
+      // 试错太多次时服务端说了还要等多久，照着说；其余 4xx 就是填错了
+      setError(err instanceof TypeError ? '无法连接服务器' : err instanceof ApiError && err.status === 429 ? err.message : '用户名或密码错误')
     } finally {
       setSubmitting(false)
     }

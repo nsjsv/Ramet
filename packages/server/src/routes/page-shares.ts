@@ -18,7 +18,6 @@
 import { Hono, type Context } from 'hono'
 import type { Pool } from 'pg'
 import { requireAuth, type AuthEnv } from '../auth.js'
-import { SELECT_SUBTREE_ALL } from '../page-trash.js'
 import { pageAccess, pageVisibleSql, visiblePages, type PageRole } from '../page-visibility.js'
 import { roleInSpace, writable } from './pages.js'
 
@@ -63,11 +62,9 @@ export type PageSharesDeps = {
   notify?: () => void
   /** 收件箱可能多了 / 少了一条 */
   poke?: () => void
-  /** 断开这些页上的协同连接 */
-  dropAccess?: (pageIds: string[]) => void
 }
 
-export function pageShareRoutes({ pool, notify, poke, dropAccess }: PageSharesDeps) {
+export function pageShareRoutes({ pool, notify, poke }: PageSharesDeps) {
   const app = new Hono<AuthEnv>()
   const auth = requireAuth(pool)
 
@@ -119,15 +116,13 @@ export function pageShareRoutes({ pool, notify, poke, dropAccess }: PageSharesDe
       if (!policy?.members_invite_guests && policy?.owner_id !== user.id) return c.json({ error: GUESTS_OWNER_ONLY }, 403)
     }
     const res = await pool.query(UPSERT, [page.id, target, level, user.id])
-    if (res.rowCount) await changed(page.id)
+    if (res.rowCount) changed()
     return c.json(await view(page.id, page, user))
   }
 
-  async function changed(pageId: string): Promise<void> {
+  function changed(): void {
     notify?.()
     poke?.()
-    const ids = (await pool.query<{ id: string }>(SELECT_SUBTREE_ALL, [[pageId]])).rows.map((r) => r.id)
-    dropAccess?.(ids)
   }
 
   app.get('/api/pages/:id/shares', auth, async (c) => {
@@ -167,7 +162,7 @@ export function pageShareRoutes({ pool, notify, poke, dropAccess }: PageSharesDe
     if (target !== user.id && !(await canManage(hit.page, hit.role, user))) return c.json({ error: 'forbidden' }, 403)
     const res = await pool.query(DELETE_SHARE, [hit.page.id, target])
     if (!res.rowCount) return c.json({ error: 'share not found' }, 404)
-    await changed(hit.page.id)
+    changed()
     const still = await pageAccess(pool, hit.page.id, user)
     return c.json(still ? await view(hit.page.id, hit.page, user) : { owner: null, shares: [] })
   })

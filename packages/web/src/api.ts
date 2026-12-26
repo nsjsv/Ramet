@@ -866,10 +866,11 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<unknown>('/api/auth/logout', { method: 'POST' }),
-  changePassword: (new_password: string) =>
+  /** current：现在的密码；用临时密码刚登录进来的那次不用给 */
+  changePassword: (new_password: string, current?: string) =>
     request<unknown>('/api/auth/change-password', {
       method: 'POST',
-      body: JSON.stringify({ new_password }),
+      body: JSON.stringify({ new_password, current_password: current }),
     }),
   me: () => request<User>('/api/auth/me'),
   /** 设置 / 清除自己的头像：fileId = 已上传的图片（POST /api/files），null = 回到默认头像 */

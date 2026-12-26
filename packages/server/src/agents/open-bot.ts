@@ -5,12 +5,11 @@
 //   - openBotAsUser：跨 server 重启认领在飞回合时中心只有 user_id（cookie 不进库），
 //     临时签发一张会话，收尾即作废
 // 两者的 ws 升级都带 x-ramet-bot 进程内密钥，服务端核过才把这次写入记成 agent。
-import { randomBytes } from 'node:crypto'
 import WebSocket from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Pool } from 'pg'
-import { DELETE_SESSION, INSERT_SESSION, SESSION_COOKIE } from '../auth.js'
+import { createSession, endSession, SESSION_COOKIE, sessionKey } from '../session.js'
 
 /** 等服务端确认收下机器人客户端的全部写入，有上限：服务端不回也不能把收尾挂死 */
 const BOT_DRAIN_MS = 3000
@@ -114,10 +113,9 @@ export async function openBotAsUser(opts: {
   userId: string
   agentId: string
 }): Promise<Bot & { revoke: () => Promise<void> }> {
-  const token = randomBytes(32).toString('hex')
-  await opts.pool.query(INSERT_SESSION, [token, opts.userId])
+  const token = await createSession(opts.pool, opts.userId)
   const revoke = async (): Promise<void> => {
-    await opts.pool.query(DELETE_SESSION, [token]).catch(() => undefined)
+    await endSession(opts.pool, sessionKey(token)).catch(() => undefined)
   }
   try {
     const bot = connect({ ...opts, cookieHeader: `${SESSION_COOKIE}=${token}` })

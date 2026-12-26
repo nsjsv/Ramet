@@ -1,3 +1,4 @@
+import { HASH_OLD_SESSIONS } from './session.js'
 import { Pool, type PoolClient } from 'pg'
 import { COMMENT_SWITCHES_DDL, COMMENTS_DDL } from './comments/schema.js'
 import { COLLECTION_NUMBERS_DDL } from './collections/schema.js'
@@ -674,7 +675,7 @@ export function getPool(): Pool {
 
 // 幂等建表 + 幂等迁移 + 树注册表 v4 收编,进程启动时调用一次。
 // 必须串行:DDL 的 ALTER(ACCESS EXCLUSIVE)与别的进程对 FK 级联表的 TRUNCATE 会跨进程互撞
-// 死锁(vitest 多文件并发 initDb 时出现过)。连接级 advisory lock 排队,同一连接内跑完全部三段再释放
+// 死锁(vitest 多文件并发 initDb 时出现过)。连接级 advisory lock 排队,同一连接内跑完全部几段再释放
 // (truncateAll 测试清库用同一把锁);进程崩溃时锁随连接消失,无粘住面
 export const INIT_DB_LOCK = '7302849201'
 export async function initDb(target: Pool = getPool()): Promise<void> {
@@ -686,6 +687,7 @@ export async function initDb(target: Pool = getPool()): Promise<void> {
     await client.query(DDL)
     await client.query(MIGRATIONS)
     await migrateBoardsV4(client)
+    await client.query(HASH_OLD_SESSIONS)
   } finally {
     if (locked) await client.query('SELECT pg_advisory_unlock($1)', [INIT_DB_LOCK]).catch(() => {})
     client.release()

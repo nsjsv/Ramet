@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { createMiddleware } from 'hono/factory'
@@ -6,8 +6,12 @@ import type { Pool } from 'pg'
 import { withTransaction } from './db.js'
 import { myPersonalSpaceId } from './clone.js'
 import { isIconSourceMime, SELECT_ICON_SOURCE_MIME } from './page-icon.js'
-import { isHttpsRequest } from './request-proto.js'
+import { FailureLimiter } from './rate-limit.js'
+import { clientAddress, isHttpsRequest } from './request-proto.js'
+import { createSession, endOtherSessions, endSession, SESSION_COOKIE, SESSION_MAX_AGE, sessionAliveSql, sessionOf } from './session.js'
 import { deleteImpact, deleteUserAccount } from './user-delete.js'
+
+export { SESSION_COOKIE }
 
 // 用 type 而非 interface：pg 的 query<T> 要求隐式索引签名，interface 给不了
 type UserRow = {
@@ -37,10 +41,7 @@ export type AuthEnv = { Variables: { user: AuthUser } }
 
 const SELECT_SESSION_USER = `SELECT u.id, u.username, u.role, u.must_change_password, u.avatar_file_id
   FROM sessions s JOIN users u ON u.id = s.user_id
-  WHERE s.token = $1`
-/** 导出给机器人客户端用（认领跨 server 重启的回合时中心只有 user_id，没有浏览器 cookie） */
-export const INSERT_SESSION = 'INSERT INTO sessions (token, user_id) VALUES ($1, $2)'
-export const DELETE_SESSION = 'DELETE FROM sessions WHERE token = $1'
+  WHERE s.token = $1 AND ${sessionAliveSql('s')}`
 const SELECT_USER_BY_NAME =
   'SELECT id, username, password, role, must_change_password, avatar_file_id FROM users WHERE username = $1'
 const SELECT_ALL_USERS = 'SELECT id, username, role, created_at FROM users ORDER BY created_at, id'
@@ -51,9 +52,7 @@ const SET_AVATAR = 'UPDATE users SET avatar_file_id = $1 WHERE id = $2'
 const CHANGE_PASSWORD = 'UPDATE users SET password = $1, must_change_password = false WHERE id = $2'
 // admin 重置密码：与建号同款临时密码语义，一并置 flag，目标用户下次登录被强制改密
 const RESET_PASSWORD = 'UPDATE users SET password = $1, must_change_password = true WHERE id = $2'
-// 改密后吊销该用户其余会话、保留当前会话：临时密码走不可信渠道（部署可能无 TLS），
-// 若被他人抢先登录，那条平行会话不能因改密而继续存活 30 天
-const DELETE_OTHER_SESSIONS = 'DELETE FROM sessions WHERE user_id = $1 AND token <> $2'
+const SELECT_PASSWORD = 'SELECT password FROM users WHERE id = $1'
 const SELECT_USER_EXISTS = 'SELECT 1 FROM users WHERE id = $1'
 const COUNT_USERS = 'SELECT COUNT(*)::int AS n FROM users'
 const ADOPT_ORPHAN_PAGES = 'UPDATE pages SET owner_id = $1 WHERE owner_id IS NULL'
@@ -69,10 +68,11 @@ export function hashPassword(password: string): string {
 // 登录反枚举的哑哈希：用户不存在时也跑一次等价 scrypt，垫平响应时差
 const DUMMY_PASSWORD_HASH = hashPassword('ramet-timing-equalizer')
 
-export function verifyPassword(password: string, stored: string): boolean {
+/** 在线程池里算：同步算一次要占住整个进程几十毫秒，有人反复试密码时别人的编辑会跟着卡 */
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt, hash] = stored.split(':')
   if (!salt || !hash) return false
-  const candidate = scryptSync(password, salt, 64)
+  const candidate = await new Promise<Buffer>((resolve, reject) => scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key))))
   const expected = Buffer.from(hash, 'hex')
   // timingSafeEqual 要求等长（否则抛错），先比长度，只泄露长度可接受
   return candidate.length === expected.length && timingSafeEqual(candidate, expected)
@@ -109,29 +109,6 @@ export function generateTempPassword(): string {
 
 // ---------- 会话 ----------
 
-export const SESSION_COOKIE = 'ramet_session'
-// 30 天，过期即重新登录，不做滚动续期
-const SESSION_MAX_AGE = 30 * 24 * 3600
-
-// Hono 请求与 ws 裸升级请求共用这一个解析，不引 cookie 库
-function parseCookies(header: string | undefined): Record<string, string> {
-  const jar: Record<string, string> = {}
-  for (const part of header?.split(';') ?? []) {
-    const eq = part.indexOf('=')
-    if (eq === -1) continue
-    const raw = part.slice(eq + 1).trim()
-    let value = raw
-    try {
-      // 畸形 % 序列会让 decodeURIComponent 抛 URIError：按原值兜底，会话查询 miss 走 401，不能变 500
-      value = decodeURIComponent(raw)
-    } catch {
-      // 保留原值
-    }
-    jar[part.slice(0, eq).trim()] = value
-  }
-  return jar
-}
-
 /** https 进来的请求，会话 cookie 带 Secure（只经 TLS 发送）；http（开发环境、80 端口的兼容路径）照旧不带，否则浏览器根本不回传 */
 const cookieAttrs = (c: Context): string => `Path=/; HttpOnly; SameSite=Lax${isHttpsRequest(c) ? '; Secure' : ''}`
 
@@ -145,15 +122,13 @@ function clearSessionCookie(c: Context): void {
 
 // 登录与 setup 共用的会话创建
 async function startSession(c: Context, pool: Pool, userId: string): Promise<void> {
-  const token = randomBytes(32).toString('hex')
-  await pool.query(INSERT_SESSION, [token, userId])
-  setSessionCookie(c, token)
+  setSessionCookie(c, await createSession(pool, userId))
 }
 
 async function userFromCookieHeader(pool: Pool, header: string | undefined): Promise<AuthUser | null> {
-  const token = parseCookies(header)[SESSION_COOKIE]
-  if (!token) return null
-  const { rows } = await pool.query<UserRow>(SELECT_SESSION_USER, [token])
+  const session = sessionOf(header)
+  if (!session) return null
+  const { rows } = await pool.query<UserRow>(SELECT_SESSION_USER, [session])
   const row = rows[0]
   return row
     ? {
@@ -195,30 +170,48 @@ export function requireAdmin(pool: Pool): MiddlewareHandler<AuthEnv> {
 
 // ---------- 认证路由 ----------
 
-export function authRoutes(pool: Pool) {
+/** 试密码的次数。按「账号 + 来源」算得紧；按账号算得松，挡换着地址试的人：太紧的话，谁知道你的名字就能把你锁在外面 */
+const TRY_WINDOW_MS = 15 * 60_000
+const TRIES_PER_SOURCE = 10
+const TRIES_PER_ACCOUNT = 200
+/** 再长的不是密码，是拿哈希耗服务器 */
+const PASSWORD_MAX = 1024
+
+const tooMany = (c: Context, wait: number): Response =>
+  c.json({ error: 'too many attempts', message: `试错太多次了，${Math.ceil(wait / 60_000)} 分钟后再试` }, 429)
+
+/** sessionsEnded：有登录作废了（退出、改密码），断开它们还开着的连接（注入 LiveAccess.recheck；测试可不传） */
+export function authRoutes(pool: Pool, sessionsEnded?: () => void) {
   const app = new Hono()
+  const bySource = new FailureLimiter(TRIES_PER_SOURCE, TRY_WINDOW_MS)
+  const byAccount = new FailureLimiter(TRIES_PER_ACCOUNT, TRY_WINDOW_MS)
 
   app.post('/api/auth/login', async (c) => {
     const body = (await c.req.json().catch(() => null)) as { username?: unknown; password?: unknown } | null
     if (typeof body?.username !== 'string' || typeof body?.password !== 'string') {
       return c.json({ error: 'username and password required' }, 400)
     }
+    if (body.password.length > PASSWORD_MAX || body.username.length > PASSWORD_MAX) return c.json({ error: 'invalid username or password' }, 401)
     // 库里存的名字都是 trim 过的，这里对齐，输入带首尾空格也能命中
-    const { rows } = await pool.query<UserRow>(SELECT_USER_BY_NAME, [body.username.trim()])
+    const username = body.username.trim()
+    const source = `${username}\0${clientAddress(c)}`
+    const wait = Math.max(bySource.blockedFor(source), byAccount.blockedFor(username))
+    if (wait > 0) return tooMany(c, wait)
+    // 先记一次再算：同时发来的一批都会先过上面那道检查，算完再记就拦不住
+    bySource.fail(source)
+    byAccount.fail(username)
+    const { rows } = await pool.query<UserRow>(SELECT_USER_BY_NAME, [username])
     const found = rows[0]
-    // 用户不存在与密码错误同响应，不泄露账号是否存在
-    if (!found) {
-      verifyPassword(body.password, DUMMY_PASSWORD_HASH)
+    // 用户不存在与密码错误同响应、同耗时，不泄露账号是否存在
+    if (!(await verifyPassword(body.password, found?.password ?? DUMMY_PASSWORD_HASH)) || !found) {
       return c.json({ error: 'invalid username or password' }, 401)
     }
-    if (!verifyPassword(body.password, found.password)) {
-      return c.json({ error: 'invalid username or password' }, 401)
-    }
+    bySource.reset(source)
+    byAccount.reset(username)
     // 登录即确保个人空间存在（幂等）。页面树是空间派生的视图，目录树行在该空间首次写入时按需落库，这里不预建
     await myPersonalSpaceId(pool, found.id)
-    // 带着旧 token 来登录就作废旧 token，再发新 token
-    const old = parseCookies(c.req.header('cookie'))[SESSION_COOKIE]
-    if (old) await pool.query(DELETE_SESSION, [old])
+    // 带着旧会话来登录就作废旧的，再发新的
+    await endSession(pool, sessionOf(c.req.header('cookie')))
     await startSession(c, pool, found.id)
     return c.json({
       id: found.id,
@@ -230,8 +223,8 @@ export function authRoutes(pool: Pool) {
   })
 
   app.post('/api/auth/logout', async (c) => {
-    const token = parseCookies(c.req.header('cookie'))[SESSION_COOKIE]
-    if (token) await pool.query(DELETE_SESSION, [token])
+    await endSession(pool, sessionOf(c.req.header('cookie')))
+    sessionsEnded?.()
     clearSessionCookie(c)
     return c.json({})
   })
@@ -255,17 +248,28 @@ export function authRoutes(pool: Pool) {
     return c.json({ avatar: fileId })
   })
 
-  // 改密同时翻 must_change_password，任何已登录用户可改自己的
+  // 改密同时翻 must_change_password，任何已登录用户可改自己的。要先填对现在的密码：没锁屏的电脑、偷来的会话都不能把主人换掉。
+  // 临时密码登录进来的（must_change_password）不用再填一遍，刚填过
   app.post('/api/auth/change-password', requireAuth(pool), async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { new_password?: unknown } | null
+    const user = c.get('user')
+    const body = (await c.req.json().catch(() => null)) as { new_password?: unknown; current_password?: unknown } | null
     // 与 setup 同一套规则：至少 8 位
-    if (typeof body?.new_password !== 'string' || body.new_password.length < 8) {
+    if (typeof body?.new_password !== 'string' || body.new_password.length < 8 || body.new_password.length > PASSWORD_MAX) {
       return c.json({ error: 'password must be at least 8 characters' }, 400)
     }
-    await pool.query(CHANGE_PASSWORD, [hashPassword(body.new_password), c.get('user').id])
-    // 吊销同用户其余会话，当前会话保留（前端改完直接进主应用）
-    const current = parseCookies(c.req.header('cookie'))[SESSION_COOKIE]
-    if (current) await pool.query(DELETE_OTHER_SESSIONS, [c.get('user').id, current])
+    if (!user.must_change_password) {
+      const wait = bySource.blockedFor(user.id)
+      if (wait > 0) return tooMany(c, wait)
+      bySource.fail(user.id)
+      const stored = (await pool.query<{ password: string }>(SELECT_PASSWORD, [user.id])).rows[0]?.password ?? ''
+      const current = typeof body.current_password === 'string' ? body.current_password.slice(0, PASSWORD_MAX) : ''
+      if (!(await verifyPassword(current, stored))) return c.json({ error: 'wrong password', message: '现在的密码不对' }, 403)
+      bySource.reset(user.id)
+    }
+    await pool.query(CHANGE_PASSWORD, [hashPassword(body.new_password), user.id])
+    // 别处的登录全部作废，这一次保留（前端改完直接进主应用）：临时密码可能走不可信的渠道，被人抢先登录的那次不能留着
+    await endOtherSessions(pool, user.id, sessionOf(c.req.header('cookie')))
+    sessionsEnded?.()
     return c.json({})
   })
 
@@ -324,10 +328,12 @@ async function createInitialAdmin(
 
 // dropConnectors：删号时他接入的机器已在库里删掉，这里断开它们的在线连接（注入 hub.closeOne；测试可不传）
 // notify：删号改了空间归属 / 删了空间，广播页面树变化（注入 notifyPagesChanged；测试可不传）
+// sessionsEnded：重置密码作废了他的登录，同 authRoutes
 export function adminRoutes(
   pool: Pool,
   dropConnectors?: (connectorIds: string[], reason: string) => void,
   notify?: () => void,
+  sessionsEnded?: () => void,
 ) {
   const app = new Hono<AuthEnv>()
 
@@ -375,15 +381,15 @@ export function adminRoutes(
     const tempPassword = generateTempPassword()
     // 改密置 flag 与吊销会话同一事务：中途失败整体回滚，
     // 最坏是重置没发生（旧密码旧会话原样），不会出现密码已换但旧会话还挂着
-    return withTransaction(pool, async (client) => {
-      const result = await client.query(RESET_PASSWORD, [hashPassword(tempPassword), c.req.param('id')])
-      if (!result.rowCount) return c.json({ error: 'user not found' }, 404)
-      // 吊销目标用户全部会话，重置自己时保留调用者当前会话。
-      // 解析不出 token 就按无保留会话全吊销，空串不等于任何真实 token，也不会 500
-      const current = parseCookies(c.req.header('cookie'))[SESSION_COOKIE]
-      await client.query(DELETE_OTHER_SESSIONS, [c.req.param('id'), current ?? ''])
-      return c.json({ password: tempPassword })
+    const found = await withTransaction(pool, async (client) => {
+      if (!(await client.query(RESET_PASSWORD, [hashPassword(tempPassword), c.req.param('id')])).rowCount) return false
+      // 吊销目标用户全部会话，重置自己时保留调用者当前这次
+      await endOtherSessions(client, c.req.param('id'), sessionOf(c.req.header('cookie')))
+      return true
     })
+    if (!found) return c.json({ error: 'user not found' }, 404)
+    sessionsEnded?.()
+    return c.json({ password: tempPassword })
   })
 
   app.delete('/api/admin/users/:id', async (c) => {

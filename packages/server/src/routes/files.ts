@@ -82,11 +82,20 @@ export function parseRange(header: string | undefined, size: number): { start: n
   return start > end || start >= size ? 'unsatisfiable' : { start, end }
 }
 
+/** 能在标签页里直接打开看的；别的一律下载。类型是上传的人报的，网页（html / xml）要是照着打开，就是拿本站的域名显示他写的页面 */
+const VIEWABLE = /^(image|audio|video)\/|^(application\/pdf|text\/plain)$/
+/** 单独打开时当成别人的站点：svg 里的脚本不跑，读不到登录的人的任何东西。当图片嵌在页面里不受影响；
+ *  PDF 不给（浏览器自带的阅读器在沙箱里打不开，它本来就不让文件里的脚本碰站点） */
+const NO_SCRIPTS = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'; sandbox"
+
 async function streamFile(c: Context, filePath: string, mime: string, name: string, opts: { range?: boolean; cache?: string } = {}): Promise<Response> {
   // 文件名按 RFC 5987 编码进 header（中文 / 空格可原样还原），磁盘名恒为 uuid，与它无关。
   // ext-value 的 value 段不能含 '（它是 charset'language'value 的分隔符），必须一并转义
+  const type = mime.split(';')[0]!.trim().toLowerCase()
   c.header('Content-Type', mime)
-  c.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, '%27')}`)
+  c.header('X-Content-Type-Options', 'nosniff')
+  if (type !== 'application/pdf') c.header('Content-Security-Policy', NO_SCRIPTS)
+  c.header('Content-Disposition', `${VIEWABLE.test(type) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, '%27')}`)
   c.header('Cache-Control', opts.cache ?? IMMUTABLE)
   if (!opts.range) return body(c, filePath)
   // 原文件支持单段 Range：视频 / 音频拖进度只拉需要的那段，不必整个重下（带宽）

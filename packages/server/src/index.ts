@@ -26,6 +26,7 @@ import { pagesRoutes } from './routes/pages.js'
 import { pageShareRoutes } from './routes/page-shares.js'
 import { spaceGuestRoutes } from './routes/space-guests.js'
 import { PAGE_CHANGES_PRUNE_MS, prunePageChanges } from './page-sync.js'
+import { pruneSessions, sessionOf } from './session.js'
 import { blocksRoutes } from './routes/blocks.js'
 import { spacesRoutes } from './routes/spaces.js'
 import { spaceAiRoutes, watchSpaceAiConnections } from './routes/space-ai.js'
@@ -43,7 +44,7 @@ import { searchRoutes } from './routes/search.js'
 import { linkPreviewRoutes } from './routes/link-preview.js'
 import { createLinkPreview, type LinkPreview } from './link-preview.js'
 import { adminRoutes, authRoutes, userFromRequest, type AuthEnv } from './auth.js'
-import { createDocWriter, createHocuspocus, drainDocWrites, loadDocForRead, loadDocFromDb, notifyAgentsChanged, notifyInboxChanged, notifyBoardsChanged, notifyMemoriesChanged, notifyPagesChanged, notifyPreviewsChanged } from './collab.js'
+import { createDocWriter, createHocuspocus, drainDocWrites, liveAccessOf, loadDocForRead, loadDocFromDb, notifyAgentsChanged, notifyInboxChanged, notifyBoardsChanged, notifyMemoriesChanged, notifyPagesChanged, notifyPreviewsChanged } from './collab.js'
 import { loadAgents } from './agents/registry.js'
 import { AgentManager } from './agents/manager.js'
 import { ConnectorHub } from './agents/hub.js'
@@ -168,6 +169,7 @@ export function startServer(
   sweepGrants: () => Promise<number>
   triggers: Pick<TriggerHub, 'tick' | 'emit' | 'causedBy' | 'touched'>
   push: Pick<PushDispatcher, 'idle'>
+  routes: () => Array<{ method: string; path: string }>
 }> {
   const app = new Hono<AuthEnv>()
   app.use('*', cors({ origin: 'http://localhost:5173' }))
@@ -194,7 +196,7 @@ export function startServer(
   app.route('/', linkPreviewRoutes(pool, linkPreview))
   // 收到外部请求（routes/hooks.ts）：不登录、只认地址里的密钥，同样挂在 requireAuth 子应用之前；触发器后建好，惰性取
   app.route('/', hookRoutes({ pool, hub: () => triggers }))
-  app.route('/', authRoutes(pool))
+  app.route('/', authRoutes(pool, () => void live.recheck()))
   // 外部 AI 授权登录与 /mcp（mcp-connect/）：AI 来的请求没有登录 cookie，同样挂在 requireAuth 子应用之前。工具在本进程里直接打路由
   app.route('/', mcpConnectRoutes(pool))
   app.route('/', mcpEndpoint(pool, (path, init) => app.request(path, init)))
@@ -212,6 +214,7 @@ export function startServer(
       },
       // hocuspocus 在后面才建好，同上
       () => notifyPagesChanged(hocuspocus),
+      () => void live.recheck(),
     ),
   )
   // 机器上的授权确认 / 本机收回：connector token 认证（不是 cookie），同样必须挂在 requireAuth 子应用之前。
@@ -251,6 +254,8 @@ export function startServer(
     pageWatch.extension(),
     presence.extension(),
   ])
+  // 开着的长连接（协同、事件流、终端）跟着权限走
+  const live = liveAccessOf(hocuspocus)
   // 收件箱刷新信号：300ms 去抖合并，经 control:global 广播 'inbox'（不带内容，前端收到后重拉 GET /api/inbox）；
   // 同一个信号驱动浏览器推送（push 在后面建好，惰性取）
   const inbox = new InboxPoke(() => {
@@ -330,35 +335,12 @@ export function startServer(
       createDocWriter(() => hocuspocus),
       rowsAddedTo,
       projector,
-      (ids) => {
-        for (const id of ids) hocuspocus.closeConnections(`page:${id}`)
-      },
     ),
   )
-  // 单页分享（每条路由自带 requireAuth）：给 / 改 / 收回后对方重拉页面列表、收件箱多一条，这棵子树上的协同连接断开按新档位重连
-  app.route(
-    '/',
-    pageShareRoutes({
-      pool,
-      notify: () => notifyPagesChanged(hocuspocus),
-      poke: () => inbox.poke(),
-      dropAccess: (ids) => {
-        for (const id of ids) hocuspocus.closeConnections(`page:${id}`)
-      },
-    }),
-  )
+  // 单页分享（每条路由自带 requireAuth）：给 / 改 / 收回后对方重拉页面列表、收件箱多一条
+  app.route('/', pageShareRoutes({ pool, notify: () => notifyPagesChanged(hocuspocus), poke: () => inbox.poke() }))
   // 空间的访客管理与人员目录（每条路由自带 requireAuth）：移出访客同分享收回
-  app.route(
-    '/',
-    spaceGuestRoutes({
-      pool,
-      notify: () => notifyPagesChanged(hocuspocus),
-      poke: () => inbox.poke(),
-      dropAccess: (ids) => {
-        for (const id of ids) hocuspocus.closeConnections(`page:${id}`)
-      },
-    }),
-  )
+  app.route('/', spaceGuestRoutes({ pool, notify: () => notifyPagesChanged(hocuspocus), poke: () => inbox.poke() }))
   // 块文本端点（提及快照）：同样活文档优先，补 id 插件刚写入的块 id 立即可读
   app.route('/', blocksRoutes(pool, (name) => hocuspocus.documents.get(name)))
   app.route(
@@ -372,11 +354,8 @@ export function startServer(
         for (const id of connectorIds) hub.closeOne(id, reason)
         if (connectorIds.length > 0) notifyAgents()
       },
-      // 他收到的分享随成员行删了：收件箱少了分享条目，这些页上他的协同连接断开（重连被拒）
-      (pageIds) => {
-        inbox.poke()
-        for (const id of pageIds) hocuspocus.closeConnections(`page:${id}`)
-      },
+      // 他收到的分享随成员行删了：收件箱少了分享条目
+      () => inbox.poke(),
     ),
   )
   // 空间 AI 的配置（每条路由自带 requireAuth）：改了经同一个广播让在线端重拉空间列表（列表里带 ai）
@@ -453,7 +432,7 @@ export function startServer(
   })
   // hello.inflight 对上 open_runs：还在跑的续上同一块回复，进程已经不跑的才收尸
   hub.setHelloHandler((id, inflight) => agentManager.resumeRemote(id, inflight))
-  app.route('/', agentsRoutes(pool, agentManager))
+  app.route('/', agentsRoutes(pool, agentManager, live))
   // 带队计划（GET / PATCH / cancel，开工走上面的 continue）：每条路由自带 requireAuth
   app.route('/', teamRoutes(pool, agentManager))
   // Genet 页（POST /api/me/assistant）与任务状态（GET /api/pages/run-status）：每条路由自带 requireAuth。
@@ -604,7 +583,7 @@ export function startServer(
     }
     // 网页终端：Origin 在里面校验，鉴权在升级之后（失败原因要以消息告诉浏览器）
     if (pathname === TERM_PATH) {
-      ptySocketUpgrade(termWss, pool, hub, request, socket, head)
+      ptySocketUpgrade(termWss, pool, hub, live, request, socket, head)
       return
     }
     if (pathname !== '/collab' && !pathname.startsWith('/collab/')) {
@@ -627,7 +606,12 @@ export function startServer(
         // user 装进 defaultContext，onConnect / onLoadDocument / onChange 都能从 context 读到。
         // actor 只有机器人客户端带对密钥时才是 agent，浏览器编辑仍是 user
         const actor = collabActor(request, botSecret)
-        wss.handleUpgrade(request, socket, head, (ws) => hocuspocus.handleConnection(ws, request, { user, actor }))
+        const session = sessionOf(request.headers.cookie)
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          hocuspocus.handleConnection(ws, request, { user, session, actor })
+          // 会话作废要断的是整条连接：只断文档的话，浏览器会在同一条连接上把文档再打开
+          if (actor.kind === 'user') ws.on('close', live.track({ session, userId: user.id, pageId: null, drop: () => ws.close(4401, 'session ended') }))
+        })
       })
       .catch(() => socket.destroy())
   })
@@ -648,8 +632,9 @@ export function startServer(
         }
       }
       let closed = false
-      // 到期的机器授权每分钟扫一次（unref，不拖住进程退出）
+      // 到期的机器授权每分钟扫一次（unref，不拖住进程退出）；到点过期的登录没有谁来通知，也跟着扫
       const sweeper = setInterval(() => {
+        void live.recheck()
         sweepGrants(pool, disconnect).then(
           (n) => {
             if (n > 0) notifyAgents()
@@ -658,9 +643,10 @@ export function startServer(
         )
       }, GRANT_SWEEP_MS)
       sweeper.unref()
-      // 页面变更日志（增量同步用）：启动时清一次，之后每小时一次（删 7 天前的行、推进 floor）
+      // 页面变更日志（增量同步用）：启动时清一次，之后每小时一次（删 7 天前的行、推进 floor）；过期的登录一起清
       const prune = (): void => {
         prunePageChanges(pool).catch((err: unknown) => console.error('[page-sync] 清理变更日志失败:', err))
+        pruneSessions(pool).catch((err: unknown) => console.error('[session] 清理过期会话失败:', err))
       }
       prune()
       const pruner = setInterval(prune, PAGE_CHANGES_PRUNE_MS)
@@ -673,6 +659,8 @@ export function startServer(
       resolve({
         port: actual,
         previewPort,
+        // 注册过的全部接口，隔离矩阵测试用（新接口漏不掉）
+        routes: () => app.routes,
         // 立刻跑一次到期清扫，测试用
         sweepGrants: () => sweepGrants(pool, disconnect),
         // 立刻扫一次到期的触发器，测试用（配合注入的时钟）

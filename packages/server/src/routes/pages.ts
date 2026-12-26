@@ -252,8 +252,6 @@ export function pagesRoutes(
   created?: (parentId: string | null, pageIds: readonly string[], userId: string) => void,
   /** 页面拖进合集时补成一行要落副本（collections/adopt.ts）；缺省 = 不补（只有不走这类写的测试才缺省） */
   projector?: Pick<Projector, 'flushRow'>,
-  /** 这些页有人刚失去访问（挪进了私人区）：断开它们的协同连接，重连时按新的权限判（index.ts 接 hocuspocus.closeConnections） */
-  dropAccess?: (pageIds: string[]) => void,
 ) {
   // 该子应用只有 /api/pages 一族路由,鉴权统一挂全量,未登录一律 401
   const app = new Hono<AuthEnv>()
@@ -480,7 +478,7 @@ export function pagesRoutes(
       await pool.query(SET_TOP_LEVEL, [area.owner, id])
       written = true
     }
-    if (area.changed) await areaChanged(pool, id, area.owner, dropAccess)
+    if (area.changed) await areaChanged(pool, id, area.owner)
     // 同级排序(侧栏拖拽插入线):index = 该页在目标父页子列表(按展示序)里的落点下标。
     // 摘除自身后钳制插入,整列重写 position 0..n-1(单事务);不传 index 不动排序。
     // 只传 index 不传 parent_id = 同父内重排

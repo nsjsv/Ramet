@@ -21,7 +21,7 @@
 //     （保序），鉴权失败就丢掉，一个帧也不会发到机器上。
 //   - 判定与 REST 守卫一致：会话 → 页面可读（pageAccess）→ machine 授权（projectContext / assertCanUse）→ 机器在线 →
 //     订阅（connector 判归属）。之后每条输入不再查库：归属与本机授权名单由 connector 对每个驱动帧再判一次；
-//     授权收回 / 到期 / 收窄时 PtyBridge.dropUser 结束订阅 → 这里以 4403 关闭。
+//     授权收回 / 到期 / 收窄时 PtyBridge.dropUser 结束订阅 → 这里以 4403 关闭；登录作废、页面看不到了由 live-access.ts 关。
 
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -30,6 +30,8 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { userFromRequest } from '../auth.js'
 import { pageAccess } from '../collab.js'
 import { originAllowed } from '../csrf.js'
+import type { LiveAccess } from '../live-access.js'
+import { sessionOf } from '../session.js'
 import type { ConnectorHub } from '../agents/hub.js'
 import type { PtyEvent } from '../agents/pty-bridge.js'
 import { askProject, MachineOfflineError, projectContext, sendProject, type ProjectCtx } from '../agents/project.js'
@@ -53,6 +55,7 @@ export function ptySocketUpgrade(
   wss: WebSocketServer,
   pool: Pool,
   hub: ConnectorHub,
+  live: LiveAccess,
   request: IncomingMessage,
   socket: Duplex,
   head: Buffer,
@@ -62,7 +65,7 @@ export function ptySocketUpgrade(
     return
   }
   wss.handleUpgrade(request, socket, head, (ws) => {
-    serve(ws, pool, hub, request).catch((err: unknown) => {
+    serve(ws, pool, hub, live, request).catch((err: unknown) => {
       console.error('[term] 连接处理失败:', err)
       ws.close(4400, 'failed')
     })
@@ -76,7 +79,7 @@ function parseAfter(raw: string | null): number {
 
 const isSize = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max
 
-async function serve(ws: WebSocket, pool: Pool, hub: ConnectorHub, request: IncomingMessage): Promise<void> {
+async function serve(ws: WebSocket, pool: Pool, hub: ConnectorHub, live: LiveAccess, request: IncomingMessage): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://localhost')
   const pageId = url.searchParams.get('page') ?? ''
   const agent = url.searchParams.get('agent') ?? ''
@@ -126,6 +129,7 @@ async function serve(ws: WebSocket, pool: Pool, hub: ConnectorHub, request: Inco
   }
   if (!ctx.machine.online) return fail(new MachineOfflineError())
   if (closed) return
+  ws.on('close', live.track({ session: sessionOf(request.headers.cookie), userId: user.id, pageId, drop: () => end(404, 'page not found', '页面不存在，或者登录已失效') }))
 
   const onEvent = (ev: PtyEvent): void => {
     if (ev.type === 'data') return send({ t: 'data', seq: ev.seq, data: ev.data })
