@@ -13,7 +13,7 @@ import { cursorIdentity } from '../identity'
 import { refreshEditMarks } from '../edit-marks-store'
 import { useHistoryDrawer } from '../page-drawer'
 import { startTitleSession } from '../editor/title-session'
-import { useScrollAnchor, type ScrollTarget } from '../editor/read-position'
+import { useScrollAnchor } from '../editor/read-position'
 import { openCollection, type CollectionHandle } from './collection-store'
 import CollectionSurface from './CollectionSurface'
 import { restoreCollection } from './schema-ops'
@@ -30,6 +30,8 @@ type Props = {
 }
 
 const noop = (): void => undefined
+/** 能当阅读位置锚的：表格的行、看板与画廊的卡片 */
+const ROW = '[data-row-id], [data-card]'
 
 export default function CollectionPage({ pages, onChanged, onTitleLive, username, readOnly = false, guest = false }: Props) {
   const { id } = useParams<{ id: string }>()
@@ -93,10 +95,12 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
   useScrollAnchor({
     pageId: id,
     rootRef: surfaceRef,
-    targets: () => {
-      const rows = [...(surfaceRef.current?.querySelectorAll<HTMLElement>('[data-row-id], [data-card]') ?? [])]
-      if (rows.length === 0) return null // 行还没画出来：不记，也不清掉已记的
-      return rows.map((el): ScrollTarget => ({ id: el.dataset.rowId ?? el.dataset.card ?? '', el }))
+    ready: () => Boolean(surfaceRef.current?.querySelector(ROW)),
+    topTarget: (top) => {
+      for (const el of surfaceRef.current?.querySelectorAll<HTMLElement>(ROW) ?? []) {
+        if (el.getBoundingClientRect().bottom > top) return { id: el.dataset.rowId ?? el.dataset.card ?? '', el }
+      }
+      return null
     },
     locate: (rowId) =>
       surfaceRef.current?.querySelector<HTMLElement>(`:is([data-row-id="${CSS.escape(rowId)}"], [data-card="${CSS.escape(rowId)}"])`) ?? null,

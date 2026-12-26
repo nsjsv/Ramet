@@ -122,13 +122,20 @@ export default function CommentMargin({ pageId, getColumn, getView, ctx, ready }
     if (popover?.kind === 'draft') anchors.set(DRAFT_ID, popover.anchor)
   }
 
+  // 没有卡片要摆、放不放得下评论栏也没变：重画也是原样。没有评论的页面不能每打一个字都重画一次这里
+  const idle = useRef<() => boolean>(() => false)
+  idle.current = () => {
+    const column = getColumn()
+    return column !== null && anchors.size === 0 && settled.current === pageId && fitsIn(column, fits) === fits
+  }
+
   // 文档变了、列 / 宿主 / 卡片尺寸变了、成员名单到了（头像换真图，高度可能变）：下一帧重量
   const frame = useRef(0)
   const schedule = useRef(() => {
     if (frame.current) return
     frame.current = requestAnimationFrame(() => {
       frame.current = 0
-      bump()
+      if (!idle.current()) bump()
     })
   })
   const ro = useRef<ResizeObserver | null>(null)

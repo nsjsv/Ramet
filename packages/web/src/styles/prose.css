@@ -120,9 +120,9 @@
   margin: 0;
 }
 
-.editor-root .ProseMirror li > p + p,
-.chat-root .ProseMirror li > p + p,
-.public-body .ProseMirror li > p + p {
+.editor-root .ProseMirror li > p:where(:not(:first-child)),
+.chat-root .ProseMirror li > p:where(:not(:first-child)),
+.public-body .ProseMirror li > p:where(:not(:first-child)) {
   margin-top: 0.35em;
 }
 

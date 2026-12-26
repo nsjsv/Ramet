@@ -7,6 +7,7 @@ import { bandSelect, type Band } from '../collection/marquee'
 import { isImageItem } from './media'
 import { isCollectionBlock } from './collection-block'
 import { blockSelectKey, CLEAR_BLOCK_SELECT } from './block-select-key'
+import { splitTopBlocks } from './block-at-y'
 
 export { blockSelectKey, CLEAR_BLOCK_SELECT }
 
@@ -206,15 +207,8 @@ function ownedByCollection(target: Element): boolean {
 
 /** 视口高度 y 处的顶层集合块 DOM（列外拖选起点在它旁边时选条目，见 applyRange） */
 function collectionBlockAt(view: EditorView, y: number): HTMLElement | null {
-  let found: HTMLElement | null = null
-  view.state.doc.forEach((node, offset) => {
-    if (found || !isCollectionBlock(node.type.name)) return
-    const el = view.nodeDOM(offset)
-    if (!(el instanceof HTMLElement)) return
-    const r = el.getBoundingClientRect()
-    if (y >= r.top && y <= r.bottom) found = el
-  })
-  return found
+  const block = splitTopBlocks(view, (el) => el.getBoundingClientRect().bottom >= y).below
+  return block && isCollectionBlock(block.node.type.name) && block.el.getBoundingClientRect().top <= y ? block.el : null
 }
 
 /** 列外块拖选：编辑器 DOM 收不到列外区域的 mousedown，只能在外层（body capture）监听。返回卸载函数 */
@@ -316,7 +310,6 @@ export function attachBlockDragSelect(getView: () => EditorView | undefined, get
     const clBlock = collectionBlockAt(view, e.clientY)
     let band: Band = null
     const applyRange = (y: number) => {
-      const doc = view.state.doc
       const startY = view.dom.getBoundingClientRect().top + anchorOffset
       const yMin = Math.min(y, startY)
       const yMax = Math.max(y, startY)
@@ -333,22 +326,11 @@ export function attachBlockDragSelect(getView: () => EditorView | undefined, get
           bandSelect(clBlock, null)
         }
       }
-      let from = -1
-      let to = -1
-      let offset = 0
-      for (let i = 0; i < doc.childCount; i++) {
-        const node = doc.child(i)
-        const el = view.nodeDOM(offset)
-        if (el instanceof HTMLElement) {
-          const rowRect = el.getBoundingClientRect()
-          if (rowRect.bottom >= yMin && rowRect.top <= yMax) {
-            if (from < 0) from = offset
-            to = offset + node.nodeSize
-          }
-        }
-        offset += node.nodeSize
-      }
-      if (from >= 0 && to > from) {
+      const first = splitTopBlocks(view, (el) => el.getBoundingClientRect().bottom >= yMin).below
+      const last = splitTopBlocks(view, (el) => el.getBoundingClientRect().top > yMax).above
+      if (first && last && first.pos <= last.pos) {
+        const from = first.pos
+        const to = last.pos + last.node.nodeSize
         // 范围没变不派事务（滚动每帧都会进来）
         const cur = blockSelectKey.getState(view.state)
         if (cur?.active && cur.from === from && cur.to === to) return

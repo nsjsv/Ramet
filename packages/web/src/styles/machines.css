@@ -57,7 +57,7 @@
   background: var(--bg-sunk);
 }
 
-.machine-detail > * + * {
+.machine-detail > :where(:not(:first-child)) {
   border-top: 1px solid var(--line);
 }
 
@@ -316,7 +316,7 @@
   line-height: 1.55;
 }
 
-.mw-warn li + li {
+.mw-warn li:where(:not(:first-child)) {
   margin-top: 4px;
 }
 

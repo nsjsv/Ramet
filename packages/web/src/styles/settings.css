@@ -196,7 +196,7 @@
 }
 
 /* 卡片里的直接子项之间一条细线（行 / 列表行 / 表单 / 代码块 / 空态说明都算） */
-.set-card-body > * + * {
+.set-card-body > :where(:not(:first-child)) {
   border-top: 1px solid var(--line);
 }
 

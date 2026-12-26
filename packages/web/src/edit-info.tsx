@@ -61,25 +61,42 @@ export function EditInfoLines({ words, info }: { words: number | null; info: Edi
   )
 }
 
+/** 顶栏那几个字 */
+function agoOf(pageId: string): { text: string; name: string; title: string } | null {
+  const info = editInfoOf(pageId)
+  if (!info) return null
+  const { name, when, title } = lookOf(info)
+  return { text: COPY.editInfo.edited(when), name, title }
+}
+
 /** 顶栏：「3分钟前编辑」，悬停给编辑者与完整时间，点击打开版本历史；没有记录（还没取到 / 从没编辑过）不画（历史在 ⋮ 菜单里也有） */
 export function EditedAgo({ pageId, onOpen }: { pageId: string; onOpen: () => void }) {
-  const [info, setInfo] = useState(() => editInfoOf(pageId))
-  const [, setTick] = useState(0)
+  const [ago, setAgo] = useState(() => agoOf(pageId))
   useEffect(() => {
-    const sync = () => setInfo(editInfoOf(pageId))
+    // 自己打字时每个字都来一次，看得见的没变就不重画：焦点在正文里时 React 每提交一次都要把全文走一遍（记选区）
+    const sync = () =>
+      setAgo((old) => {
+        const now = agoOf(pageId)
+        return old && now && old.text === now.text && old.name === now.name ? old : now
+      })
     sync()
     const off = subscribeEditMarks(sync)
-    const timer = window.setInterval(() => setTick((n) => n + 1), 30_000)
+    const timer = window.setInterval(sync, 30_000)
     return () => {
       off()
       window.clearInterval(timer)
     }
   }, [pageId])
-  if (!info) return null
-  const look = lookOf(info)
+  if (!ago) return null
   return (
-    <button type="button" className="topbar-edited" data-tip={`${look.name} · ${look.title}`} onClick={onOpen}>
-      {COPY.editInfo.edited(look.when)}
+    <button
+      type="button"
+      className="topbar-edited"
+      data-tip={`${ago.name} · ${ago.title}`}
+      onPointerEnter={() => setAgo(agoOf(pageId))}
+      onClick={onOpen}
+    >
+      {ago.text}
     </button>
   )
 }

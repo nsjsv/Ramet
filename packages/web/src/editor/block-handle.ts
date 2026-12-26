@@ -23,6 +23,7 @@ import { computeDropTarget } from './list-drag'
 // page-drop 反向引用本文件（命中口径）成环：三方都只在事件回调里互调，ESM 惰性求值安全
 import { markBlockDrag, pageRefDropTarget, setPageRefHighlight } from './page-drop'
 import { beginRangeDrag, endRangeDrag } from './block-ops'
+import { splitTopBlocks } from './block-at-y'
 
 /** 命中结果的通用结构：顶层块或下钻到的最深 li。block-menu 直接消费，list-drag 复用 */
 export interface BlockMenuActive {
@@ -86,15 +87,18 @@ function drillIntoListItems(
   }
 }
 
-/** 行矩形命中：clientY 落在元素矩形内，矩形按上下 margin 外扩（hr 这类细高元素自身只有 2px，
- * margin 区不外扩的话手柄基本没法悬停）；底边 +1px 容差同 drillIntoListItems */
-function rowHit(element: Element, clientY: number): boolean {
+/** 一行占的高度：元素矩形按上下 margin 外扩（hr 这类细高元素自身只有 2px，margin 区不外扩的话手柄基本没法悬停）；
+ * 底边 +1px 容差同 drillIntoListItems */
+function rowSpan(element: Element): { top: number; bottom: number } {
   const rect = element.getBoundingClientRect()
-  if (!rect.height && !rect.width) return false
   const style = getComputedStyle(element)
-  const marginTop = parseFloat(style.marginTop) || 0
-  const marginBottom = parseFloat(style.marginBottom) || 0
-  return clientY >= rect.top - marginTop && clientY <= rect.bottom + marginBottom + 1
+  return { top: rect.top - (parseFloat(style.marginTop) || 0), bottom: rect.bottom + (parseFloat(style.marginBottom) || 0) + 1 }
+}
+
+function rowHit(element: Element, clientY: number): boolean {
+  if (element.getClientRects().length === 0) return false
+  const { top, bottom } = rowSpan(element)
+  return clientY >= top && clientY <= bottom
 }
 
 /** AI 回复下钻：命中回复的直接子块（与顶层同一矩形口径），子块里有列表再下钻到最深命中条目。
@@ -151,28 +155,24 @@ export function selectRootNodeByPoint(
   clientX?: number,
 ): BlockMenuActive | null {
   if (!view.dom.parentElement) return null
-  let hit: BlockMenuActive | null = null
   try {
-    view.state.doc.forEach((node, offset) => {
-      if (hit) return
-      const element = view.nodeDOM(offset)
-      if (!(element instanceof Element) || !rowHit(element, clientY)) return
-      const $pos = view.state.doc.resolve(offset)
-      if (!filterNodes($pos, node)) return
-      // AI 回复：先下钻到命中的子块（子块里再下钻 li），没命中子块（顶栏 / 内边距）就是整条回复。
-      // 其余块：含 li 时下钻到最深命中条目，一条 li 都没命中（如悬停列表上下 margin 区）则维持顶层块
-      const drilled =
-        node.type.name === 'agent_reply'
-          ? drillIntoReply(view, offset, node, clientY, filterNodes)
-          : node.type.name === 'columns' && clientX !== undefined
-            ? drillIntoColumns(view, offset, node, clientX, clientY, filterNodes)
-            : drillIntoListItems(view, element, clientY, filterNodes)
-      hit = drilled || { node, $pos, el: element as HTMLElement }
-    })
+    const block = splitTopBlocks(view, (el) => rowSpan(el).bottom >= clientY).below
+    if (!block || rowSpan(block.el).top > clientY) return null
+    const { node, pos, el } = block
+    const $pos = view.state.doc.resolve(pos)
+    if (!filterNodes($pos, node)) return null
+    // AI 回复：先下钻到命中的子块（子块里再下钻 li），没命中子块（顶栏 / 内边距）就是整条回复。
+    // 其余块：含 li 时下钻到最深命中条目，一条 li 都没命中（如悬停列表上下 margin 区）则维持顶层块
+    const drilled =
+      node.type.name === 'agent_reply'
+        ? drillIntoReply(view, pos, node, clientY, filterNodes)
+        : node.type.name === 'columns' && clientX !== undefined
+          ? drillIntoColumns(view, pos, node, clientX, clientY, filterNodes)
+          : drillIntoListItems(view, el, clientY, filterNodes)
+    return drilled || { node, $pos, el }
   } catch {
     return null
   }
-  return hit
 }
 
 /** 集合块的块手柄只在块头（集合名那一行及以上）出：块头以下是表格行 / 看板卡片，它们有自己的手柄，

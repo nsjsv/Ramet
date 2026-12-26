@@ -266,13 +266,15 @@ export function docRail(onChange: (items: RailItem[]) => void) {
       key,
       state: {
         init: (_, state) => railDecoration(state.doc),
-        apply: (_tr, _prev, _old, state) => railDecoration(state.doc),
+        apply: (tr, prev, _old, state) => (tr.docChanged ? railDecoration(state.doc) : prev),
       },
       props: { decorations: (state) => key.getState(state) ?? DecorationSet.empty },
       view: (view) => {
         onChange(railItems(view.state.doc))
         return {
-          update: (v) => onChange(railItems(v.state.doc)),
+          update: (v, prev) => {
+            if (v.state.doc !== prev.doc) onChange(railItems(v.state.doc))
+          },
         }
       },
     })

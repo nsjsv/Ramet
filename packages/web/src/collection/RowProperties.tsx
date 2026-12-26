@@ -53,11 +53,21 @@ export function useRowProps(doc: Y.Doc | undefined): Record<string, unknown> {
   return props
 }
 
-/** 「编辑时间」「最后编辑者」：与顶栏「X分钟前编辑」同一个来源（edit-marks-store，属性改动也会落快照） */
+/** 「编辑时间」「最后编辑者」：与顶栏「X分钟前编辑」同一个来源（edit-marks-store，属性改动也会落快照）。
+ *  正文里每打一个字都会来一次，画出来只到分钟：换了人、换了分钟才重画 */
 function useEditInfo(pageId: string): EditInfo | null {
-  const [, setTick] = useState(0)
-  useEffect(() => subscribeEditMarks(() => setTick((t) => t + 1)), [])
-  return editInfoOf(pageId)
+  const [info, setInfo] = useState(() => editInfoOf(pageId))
+  useEffect(() => {
+    const seen = (i: EditInfo | null): string => (i ? `${i.edited_at.slice(0, 16)} ${i.user_id} ${i.actor_agent}` : '')
+    const sync = (): void =>
+      setInfo((old) => {
+        const now = editInfoOf(pageId)
+        return seen(old) === seen(now) ? old : now
+      })
+    sync()
+    return subscribeEditMarks(sync)
+  }, [pageId])
+  return info
 }
 
 export default function RowProperties({ page, collectionId, getDoc, tick, readOnly }: Props) {

@@ -9,31 +9,17 @@
 // 恢复期间不记，并关掉浏览器的滚动锚定（它也改 scrollTop，会被误判成「别处滚了」）。
 // 对话模式不管（chat-follow 贴底）；进页时带 ?block= 也不恢复（定位优先）。
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import type { EditorView } from '@milkdown/kit/prose/view'
+import { splitTopBlocks } from './block-at-y'
 import { findBlockIdPos } from './block-id'
 import { readViewMode } from '../view-mode'
 import { placeOf, savePlaces, setPlace, type Place } from './kept-places'
 
 const SETTLE_MS = 3000
 
-/** 可当锚的元素（按文档顺序）：id 跨渲染稳定（块 id / 行 id） */
+/** 可当锚的元素：id 跨渲染稳定（块 id / 行 id） */
 export type ScrollTarget = { id: string; el: HTMLElement }
-
-/** 视口顶上那一块：第一个底边越过滚动口顶边的锚元素。在页顶返回 null */
-function capture(targets: Iterable<ScrollTarget>, scroller: HTMLElement): Place | null {
-  if (scroller.scrollTop < 1) return null
-  const top = scroller.getBoundingClientRect().top
-  for (const t of targets) {
-    const r = t.el.getBoundingClientRect()
-    if (r.bottom > top) return { b: t.id, y: r.top - top }
-  }
-  return null
-}
-
-const hasTarget = (targets: Iterable<ScrollTarget> | null): boolean => {
-  for (const _ of targets ?? []) return true
-  return false
-}
 
 /** 把锚元素放回原来的高度；它还没到（缓存是旧的 / 等 ws / 行还没加载）返回 false */
 function apply(el: HTMLElement | null, scroller: HTMLElement, anchor: Place): boolean {
@@ -43,18 +29,13 @@ function apply(el: HTMLElement | null, scroller: HTMLElement, anchor: Place): bo
   return true
 }
 
-/** 正文的顶层块（惰性：capture 找到就停，不为后面的块取 DOM） */
-function* blockTargets(view: EditorView): Generator<ScrollTarget> {
-  const doc = view.state.doc
-  for (let i = 0, offset = 0; i < doc.childCount; i++) {
-    const node = doc.child(i)
-    const id: unknown = node.attrs.id
-    if (typeof id === 'string' && id) {
-      const dom = view.nodeDOM(offset)
-      if (dom instanceof HTMLElement) yield { id, el: dom }
-    }
-    offset += node.nodeSize
-  }
+const idOf = (block: PMNode | null | undefined): string => String(block?.attrs.id ?? '')
+
+/** 正文里第一个底边越过 top 的块 */
+function topBlock(view: EditorView, top: number): ScrollTarget | null {
+  const block = splitTopBlocks(view, (el) => el.getBoundingClientRect().bottom > top).below
+  const id = idOf(block?.node)
+  return block && id ? { id, el: block.el } : null
 }
 
 function blockDom(view: EditorView, id: string): HTMLElement | null {
@@ -80,9 +61,10 @@ export function useReadPosition(p: {
   }
   useScrollAnchor({
     ...p,
-    targets: () => {
+    ready: () => idOf(live()?.state.doc.firstChild) !== '', // 刚建好、正文还没同步过来的只有一个没 id 的空段落
+    topTarget: (top) => {
       const view = live()
-      return view ? blockTargets(view) : null
+      return view ? topBlock(view, top) : null
     },
     locate: (id) => {
       const view = live()
@@ -94,12 +76,13 @@ export function useReadPosition(p: {
 }
 
 /** 同一套记录 / 恢复，锚元素由调用方给（文档的顶层块、集合表格的行，见 collection/CollectionPage.tsx）。
- *  targets 返回 null = 还没就绪（不记，也不清掉已记的）；locate 找不到锚 = 还没到，有 more 就请它多取一些再对。
+ *  ready 为假 = 内容还没画出来（不记，也不清掉已记的）；topTarget = 第一个底边越过 top 的锚；locate 找不到锚 = 还没到，有 more 就请它多取一些再对。
  *  pageId 变了才重建（换页）；tick 变了补对一次锚，内容长高由 ResizeObserver 补对 */
 export function useScrollAnchor(p: {
   pageId: string | undefined
   rootRef: RefObject<HTMLElement | null>
-  targets: () => Iterable<ScrollTarget> | null
+  ready: () => boolean
+  topTarget: (top: number) => ScrollTarget | null
   locate: (id: string) => HTMLElement | null
   tick: number
   enabled: boolean
@@ -140,7 +123,7 @@ export function useScrollAnchor(p: {
         ownTop = scroller.scrollTop
       } else live.current.more?.()
       // 内容到了才开始数：网慢时页面几秒后才出来，不能那之前就放弃
-      if (!settleTimer && hasTarget(live.current.targets())) {
+      if (!settleTimer && live.current.ready()) {
         settleTimer = window.setTimeout(() => {
           if (!found) setPlace(pageId, null) // 那一块已经没了：不忘掉的话，每次进来都要为找它把行一页页取一遍
           settle()
@@ -158,9 +141,10 @@ export function useScrollAnchor(p: {
       if (!live.current.enabled || raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
-        const targets = live.current.targets()
-        if (!targets || !live.current.enabled) return
-        setPlace(pageId, capture(targets, scroller))
+        if (!live.current.enabled || !live.current.ready()) return
+        const top = scroller.getBoundingClientRect().top
+        const target = scroller.scrollTop < 1 ? null : live.current.topTarget(top) // 页顶不用记
+        setPlace(pageId, target && { b: target.id, y: target.el.getBoundingClientRect().top - top })
       })
     }
     const observer = new ResizeObserver(restore)

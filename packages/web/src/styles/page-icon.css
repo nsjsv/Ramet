@@ -102,8 +102,9 @@
 
 .icon-header:hover .icon-header-add,
 .icon-header:focus-within .icon-header-add,
-/* 悬停标题那一行也算「靠近标题上方」：两者在同一条内容列里，:has 让标题成为图标按钮的热区 */
-.editor-page:has(.page-title:hover) .icon-header-add {
+/* 悬停紧挨着的标题那一行也算「靠近标题上方」。:has 只看这一个相邻兄弟，不能写在 .editor-page 上：
+ * 正文在它里面，每增删一块都会让整篇重算样式 */
+.icon-header:has(+ .page-title:hover) .icon-header-add {
   opacity: 1;
 }
 

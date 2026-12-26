@@ -197,7 +197,7 @@ button.crumb:hover {
   margin: 4px -6px -6px;
 }
 
-.edit-info > * + * {
+.edit-info > :where(:not(:first-child)) {
   margin-top: 3px;
 }
 
