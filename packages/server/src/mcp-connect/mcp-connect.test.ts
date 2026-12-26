@@ -92,6 +92,12 @@ describe('授权登录', () => {
     expect((await browser('GET', `/api/collections/${board}/rows`, t.owner.cookie)).status).toBe(200)
   })
 
+  test('参数名写错：直说缺哪个、有哪些能用，不拿着空参数去撞出个 401', async () => {
+    const t = await team()
+    const client = await connect(await authorized(t.member.cookie, t.spaceId))
+    expect(await tool(client, 'read_page', { id: 'x' })).toBe('缺参数 pageId；不认识 id。可用的参数：pageId、blockId、offset、limit')
+  })
+
   test('拒绝：浏览器带着 access_denied 回去，state 和 iss 都在', async () => {
     const t = await team()
     const query = authorizeQuery({ state: 'abc' })

@@ -25,6 +25,14 @@ const ALL = [...pages.tools, ...images.tools, ...collections.tools, ...hub.tools
 /** 中心不认识 /api/ramet/tools 或暂时不通时的兜底：只留三个基础工具 */
 const FALLBACK = { tools: ['read_page', 'read_image', 'edit_page'], agents: [] }
 
+/** 参数名对不上就在这里说清楚：放过去的话，工具会拿着 undefined 去打中心，AI 看到的是 401、404 这种不相干的错 */
+function wrongArgs({ properties = {}, required = [] }, args) {
+  const missing = required.filter((k) => args[k] === undefined)
+  if (missing.length === 0) return null
+  const unknown = Object.keys(args).filter((k) => !(k in properties))
+  return `缺参数 ${missing.join('、')}${unknown.length ? `；不认识 ${unknown.join('、')}` : ''}。可用的参数：${Object.keys(properties).join('、')}`
+}
+
 /** call = 打中心的 JSON 端点（lib.mjs 的 callVia）；without = 这种传输做不了的工具；instructions = 连上时告诉 AI 的话 */
 export function rametServer({ call, without = [], instructions }) {
   let capsNow
@@ -51,7 +59,10 @@ export function rametServer({ call, without = [], instructions }) {
     const tool = ALL.find((t) => t.name === req.params.name)
     if (!tool) throw new Error(`未知工具 ${req.params.name}`)
     if (!caps.tools.includes(tool.name)) return reply(`工具 ${tool.name} 在这个会话里不可用。`, true)
-    return tool.run(req.params.arguments ?? {}, { call })
+    const args = req.params.arguments ?? {}
+    const wrong = wrongArgs(tool.define(caps).inputSchema, args)
+    if (wrong) return reply(wrong, true)
+    return tool.run(args, { call })
   })
 
   return server
