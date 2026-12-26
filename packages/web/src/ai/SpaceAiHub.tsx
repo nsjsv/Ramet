@@ -9,6 +9,7 @@ import { COPY } from '../copy'
 import SpaceAiChat from '../assistant/SpaceAiChat'
 import { useSpaceAiOfSpace } from '../assistant/space-ai'
 import { spaceAiPath } from './space-ai-path'
+import { SpaceAiQuotaChip } from '../usage/QuotaCard'
 
 const SkillLibrary = lazy(() => import('../SkillLibrary'))
 const SpaceMemory = lazy(() => import('../memory/MemoryPanel').then((m) => ({ default: m.SpaceMemory })))
@@ -50,6 +51,7 @@ export default function SpaceAiHub({
               {t.label}
             </NavLink>
           ))}
+          <SpaceAiQuotaChip spaceId={space.id} />
         </div>
       </nav>
       <Routes>

@@ -93,9 +93,9 @@ export const think =
 
 /** 调一个工具 */
 export const callTool =
-  (id: string, name: string, input: JsonObject): Step =>
+  (id: string, name: string, input: JsonObject, usage?: TestUsage): Step =>
   () =>
-    replay(message([fauxToolCall(name, input, { id })], 'toolUse'))
+    replay(message([fauxToolCall(name, input, { id })], 'toolUse', usage))
 
 /** 说一句之后挂住，直到这一轮被停止才以 aborted 收尾 */
 export const hang =

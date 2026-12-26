@@ -28,6 +28,7 @@ import { forStorage, isStoredHistory, userTurn } from './history.js'
 import { PROVIDER_ID, resolveChoice, type AssistantChoice, type AssistantThinking, type ResolvedChoice } from './options.js'
 import { userTimeZone } from '../../../triggers/store.js'
 import { recordUsage } from '../../../ai-usage.js'
+import { countedTokens, memberBudget } from '../../../space-ai-quota.js'
 import { ASSISTANT_SYSTEM_PROMPT, clockLine, SPACE_AI_SYSTEM_PROMPT } from './prompt.js'
 import { agentTools, AssistantTools, resultFace, startFace } from './tools.js'
 
@@ -43,6 +44,10 @@ const SESSIONS_PER_SPACE = 50
 export const NO_CONNECTION = 'Genet 还没有可用的模型：先在「设置 → Genet」里添加一个供应商'
 const noTools = (who: string): string => `${who} 要用 Ramet 工具才能工作：把这一页的工具档位切回「完整」或「精简」`
 const STEP_LIMIT = `已经连着调用了 ${ASSISTANT_MAX_STEPS} 轮工具，先停在这里；要接着做就再说一声。`
+/** 成员的空间 AI 额度：开跑前就用完了（这一轮不请求模型）/ 跑到一半用完了（停在这一步） */
+export const quotaOut = (limit: number): string =>
+  `你这个月的空间 AI 额度（${limit.toLocaleString('en-US')} token）已经用完，下个月 1 号恢复；需要更多请找空间所有者。`
+export const QUOTA_STOP = '这个月的空间 AI 额度用完了，先停在这里；下个月 1 号恢复，或请空间所有者调高额度。'
 
 // 会话的主体二选一：Genet 记 user_id，空间 AI 记 space_id
 const INSERT_SESSION = 'INSERT INTO assistant_sessions (id, user_id, space_id) VALUES ($1, $2, $3)'
@@ -324,6 +329,7 @@ export class AssistantDriver extends DriverBase {
     s.messages.push(userTurn([{ type: 'text', text: clock }, ...blocks]))
     const resolved = await this.refresh(s)
     const conn = await this.connection(resolved)
+    const room = await this.quotaRoom(s)
     const tools = await this.tools(s)
     const specs = await tools.list()
     const usage = new UsageSum()
@@ -336,6 +342,7 @@ export class AssistantDriver extends DriverBase {
     const probe: Probe = {}
     let asked = 0
     let limited = false
+    let overQuota = false
     const agent = new Agent({
       initialState: { systemPrompt: this.space ? SPACE_AI_SYSTEM_PROMPT : ASSISTANT_SYSTEM_PROMPT, model, tools: agentTools(tools, specs), messages: s.messages },
       streamFn: (m, context, options) =>
@@ -350,8 +357,16 @@ export class AssistantDriver extends DriverBase {
       toolExecution: 'sequential',
       sessionId: s.id,
       // 每问一次模型算一步；到上限且还有工具结果没交回去就停下，告诉用户可以接着说
+      // 成员额度同理：每步之后、下一次问模型之前看这一轮花的有没有到剩余额度（最多超出一次请求的量）
       finishTurn: (turn) => {
-        if (++asked < ASSISTANT_MAX_STEPS || turn.toolResults.length === 0) return undefined
+        asked++
+        if (turn.toolResults.length === 0) return undefined
+        const spent = usage.raw()
+        if (room !== null && spent && countedTokens(spent) >= room) {
+          overQuota = true
+          return { action: 'end' }
+        }
+        if (asked < ASSISTANT_MAX_STEPS) return undefined
         limited = true
         return { action: 'end' }
       },
@@ -392,10 +407,12 @@ export class AssistantDriver extends DriverBase {
       throw new Error(modelError(failure, conn.apiKey, this.who))
     }
     if (last.stopReason === 'length') return result('max_tokens')
-    if (limited) {
-      this.emit({ type: 'text', delta: STEP_LIMIT, sessionId: s.id })
-      s.messages.push({ ...last, content: [{ type: 'text', text: STEP_LIMIT }], stopReason: 'stop', timestamp: Date.now() })
-      return result('max_turn_requests')
+    // 停在半路：补一段说明，历史也以一条 assistant 文字收尾（下一轮请求照样合法）
+    const pause = overQuota ? QUOTA_STOP : limited ? STEP_LIMIT : null
+    if (pause) {
+      this.emit({ type: 'text', delta: pause, sessionId: s.id })
+      s.messages.push({ ...last, content: [{ type: 'text', text: pause }], stopReason: 'stop', timestamp: Date.now() })
+      return result(overQuota ? 'end_turn' : 'max_turn_requests')
     }
     return result('end_turn')
   }
@@ -447,6 +464,15 @@ export class AssistantDriver extends DriverBase {
         sessionId: s.id,
       })
     }
+  }
+
+  /** 空间 AI 被成员叫：这一轮还能花多少 token（null = 不限：Genet / owner / 没设额度）。本月已经用完就不开跑 */
+  private async quotaRoom(s: Session): Promise<number | null> {
+    if (!s.spaceId) return null
+    const budget = await memberBudget(this.deps.pool, s.spaceId, s.userId)
+    if (!budget || budget.limit === null) return null
+    if (budget.used >= budget.limit) throw new Error(quotaOut(budget.limit))
+    return budget.limit - budget.used
   }
 
   /** 这一轮用的模型连接：现解密，只活在这一轮里。没配连接、主密钥读不出、地址此刻不安全，都给能照着做的说明 */

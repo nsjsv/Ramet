@@ -17,6 +17,8 @@
 //   连接属不属于此刻的 owner 在读的时候判（spaces.owner_id 会因删号转交而变），这里不约束。缺省名「空间 AI」（早先是「AI」，存量一并改）。
 // space_ai_chats：每个成员和这个空间的空间 AI 的直接对话页（agents/space-ai-chat.ts）。page_id 不挂外键：页面物理删后行留着，
 //   下次打开按「页不在 / 在回收站」新建（同 assistants）；人删号行级联删掉，页面随他的私人区一起处理。
+// space_ai.member_quota / space_ai_quotas：成员叫空间 AI 每月可用的 token（space-ai-quota.ts）。member_quota 是缺省（NULL = 不限）；
+//   space_ai_quotas 一行 = 给这个成员单独设（quota NULL = 单独设成不限）。外键挂 space_members：移出成员 / 删空间 / 删号连带清掉。
 export const ASSISTANT_DDL = `
 CREATE TABLE IF NOT EXISTS assistants (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -58,4 +60,13 @@ CREATE TABLE IF NOT EXISTS space_ai_chats (
   PRIMARY KEY (space_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_space_ai_chats_page ON space_ai_chats(page_id);
+ALTER TABLE space_ai ADD COLUMN IF NOT EXISTS member_quota BIGINT CHECK (member_quota > 0);
+CREATE TABLE IF NOT EXISTS space_ai_quotas (
+  space_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  quota BIGINT CHECK (quota > 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (space_id, user_id),
+  FOREIGN KEY (space_id, user_id) REFERENCES space_members(space_id, user_id) ON DELETE CASCADE
+);
 `

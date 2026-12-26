@@ -48,3 +48,34 @@ export const SOURCE_LABEL: Record<UsageSource, string> = {
 export function sourceLabel(source: string): string {
   return (SOURCE_LABEL as Record<string, string>)[source] ?? source
 }
+
+// ---------- 空间 AI 的成员额度 ----------
+
+/** 额度输入框按「万 token」填：万 → token（取整）；没填 / 不是正数 / 太大 = null（不能保存） */
+export function quotaFromWan(wan: number | null): number | null {
+  if (wan === null || !Number.isFinite(wan) || wan <= 0) return null
+  const tokens = Math.round(wan * 10_000)
+  return tokens >= 1 && tokens <= 1_000_000_000_000 ? tokens : null
+}
+
+/** token → 输入框里的「万」（最多两位小数） */
+export function wanOf(tokens: number): number {
+  return Math.round(tokens / 100) / 100
+}
+
+/** 用完了没有（不限 = 永远没用完） */
+export function quotaUsedUp(b: { limit: number | null; used: number }): boolean {
+  return b.limit !== null && b.used >= b.limit
+}
+
+/** 用掉的比例（0–100，不限 = 0），进度条用 */
+export function quotaPercent(b: { limit: number | null; used: number }): number {
+  if (b.limit === null || b.limit <= 0) return 0
+  return Math.min(100, Math.round((b.used / b.limit) * 100))
+}
+
+/** 额度恢复的那一天：按看的人此刻的时区写「12 月 1 日」（owner 在别的时区时，本地看到的就是本地的那一天） */
+export function resetDay(resetsAt: string): string {
+  const d = new Date(resetsAt)
+  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1} 月 ${d.getDate()} 日`
+}
