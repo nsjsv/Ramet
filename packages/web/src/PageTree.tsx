@@ -6,11 +6,11 @@
  * dropBoundaryAt 不钳根页：parent_id null 就是合法空间顶层，深空白落点即顶层末尾。 */
 import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import { HocuspocusProvider } from '@hocuspocus/provider'
 import { api, type Page } from './api'
 import { COPY } from './copy'
 import { PageIcon } from './PageIcon'
 import { Icon } from './icons'
+import { openCollabDoc } from './collab-doc'
 import { blockDragTarget, moveBlockToPage } from './editor/page-drop'
 import { writeTitleFragment } from './editor/title-fragment'
 import { usePersistentSet } from './tree-state'
@@ -98,18 +98,12 @@ function buildTree(pages: Page[]): PageNode[] {
   return roots
 }
 
-/** dev 走 vite proxy，prod 同源直连：一律由 location.host 推导 */
-function collabUrl(): string {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}/collab`
-}
-
 /* 树上改名同步到该页 Yjs title fragment：REST 先行，这里补同步，用独立的瞬时 provider，写完即毁。
  * 失败互不阻断（各自 console.error），最终一致：
  * 正打开该页的另一端编辑器由 ySync 即时跟名，其 observeDeep 防抖会把相同值再写一次 DB（幂等无害）；
  * 若 sync 超时没拿到段落结构（旧页未播种的兜底路径），自建单段，形状与服务端播种一致。 */
 async function syncTitleToDoc(id: string, draft: string): Promise<void> {
-  const provider = new HocuspocusProvider({ url: collabUrl(), name: `page:${id}` })
+  const provider = openCollabDoc(`page:${id}`)
   try {
     await new Promise<void>((resolve) => {
       const timer = window.setTimeout(resolve, 2000) // 超时兜底：即便 sync 未达也尝试写入

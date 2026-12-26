@@ -1,12 +1,11 @@
 // ---------- 集合的 REST 客户端与协同连接 ----------
 // 类型一律从 @ramet/shared/collection-* 引（两端同源）。单独成文件是因为 api.ts 逼近 800 行闸门，集合的接口也只有集合的 store / 侧栏在用。
 // 属性定义与视图不走 REST：经集合文档的协同连接直接改（schema-ops.ts），viewer 的连接服务端只读。
-import { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CollectionRefs, CollectionRow, CollectionSchema, PropValue } from '@ramet/shared/collection-model'
 import type { RowsWindow } from '@ramet/shared/collection-query'
 import { ApiError, request, type Page } from '../api'
-import { collabUrl } from '../editor/collab-url'
+import { openCollabDoc } from '../collab-doc'
 import { personOf } from '../people'
 import type { CollectionLink, CollectionTransport, RowsQuery } from './collection-store'
 import { rowsSearch } from './collection-windows'
@@ -86,7 +85,7 @@ export const collectionApi = {
  *  doc = 冷缓存里留下的文档（collection-cache.ts），同步只走差量。provider 2.15.3 的 destroy() 只摘自己挂在 doc 上的
  *  update 监听、拆自己建的 awareness，不销毁 document，所以拆掉后可以交给下一条连接 */
 function connect(cid: string, doc?: Y.Doc): CollectionLink {
-  const provider = new HocuspocusProvider({ url: collabUrl(), name: `page:${cid}`, ...(doc ? { document: doc } : {}) })
+  const provider = openCollabDoc(`page:${cid}`, doc)
   return {
     doc: provider.document,
     provider,

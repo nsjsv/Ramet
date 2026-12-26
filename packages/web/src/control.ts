@@ -11,8 +11,8 @@
  * 反方向只有一种：标签页在不在用（presence:on / off，sendControl），服务端据此决定推不推系统通知。
  * 端口预览的共享列表变了（`previews:<pageId>`）单独走 subscribePreviews，不进上面的事件，老订阅方不会因此多刷一次树 / 目录。 */
 
-import { HocuspocusProvider } from '@hocuspocus/provider'
-import { collabUrl } from './editor/collab-url'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
+import { openCollabDoc } from './collab-doc'
 
 export type ControlEvent = 'changed' | 'agents' | 'inbox' | 'memories' | 'boards' | 'sync'
 
@@ -27,7 +27,7 @@ let provider: HocuspocusProvider | undefined
 export function subscribeControl(cb: (ev: ControlEvent) => void): () => void {
   listeners.add(cb)
   if (!provider) {
-    const p = new HocuspocusProvider({ url: collabUrl(), name: 'control:global' })
+    const p = openCollabDoc('control:global')
     // 未知 payload 一律当 'changed'（宁可多刷树也不漏）
     p.on('stateless', ({ payload }: { payload: string }) => {
       if (payload.startsWith('previews:')) {

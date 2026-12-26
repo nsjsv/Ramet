@@ -15,6 +15,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { CHANNELS_PATH } from '@ramet/shared/collab-channels'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { getRequestListener } from '@hono/node-server'
@@ -44,6 +45,7 @@ import { searchRoutes } from './routes/search.js'
 import { linkPreviewRoutes } from './routes/link-preview.js'
 import { createLinkPreview, type LinkPreview } from './link-preview.js'
 import { adminRoutes, authRoutes, userFromRequest, type AuthEnv } from './auth.js'
+import { serveChannels } from './collab-channels.js'
 import { createDocWriter, createHocuspocus, drainDocWrites, liveAccessOf, loadDocForRead, loadDocFromDb, notifyAgentsChanged, notifyInboxChanged, notifyBoardsChanged, notifyMemoriesChanged, notifyPagesChanged, notifyPreviewsChanged } from './collab.js'
 import { loadAgents } from './agents/registry.js'
 import { AgentManager } from './agents/manager.js'
@@ -575,6 +577,8 @@ export function startServer(
 
   const server = createServer(getRequestListener(app.fetch))
   server.on('upgrade', (request, socket, head) => {
+    // 查会话的那几毫秒里对方可能断线。http 服务交出 socket 时摘掉了自己的监听，没人听的 error 会让整个进程退出
+    socket.on('error', () => socket.destroy())
     const { pathname } = new URL(request.url ?? '/', 'http://localhost')
     // connector 走独立路径（header token 认证，与浏览器 cookie 认证互不影响）
     if (isConnectorPath(pathname)) {
@@ -608,7 +612,11 @@ export function startServer(
         const actor = collabActor(request, botSecret)
         const session = sessionOf(request.headers.cookie)
         wss.handleUpgrade(request, socket, head, (ws) => {
-          hocuspocus.handleConnection(ws, request, { user, session, actor })
+          // 对方发来坏帧时 ws 会报 error 并自己断开这条；没人听的 error 会变成没接住的异常，整个进程跟着退
+          ws.on('error', (err) => console.error('[collab] 连接出错', err.message))
+          const context = { user, session, actor }
+          if (pathname === CHANNELS_PATH) serveChannels(ws, (channel) => hocuspocus.handleConnection(channel, request, context))
+          else hocuspocus.handleConnection(ws, request, context)
           // 会话作废要断的是整条连接：只断文档的话，浏览器会在同一条连接上把文档再打开
           if (actor.kind === 'user') ws.on('close', live.track({ session, userId: user.id, pageId: null, drop: () => ws.close(4401, 'session ended') }))
         })

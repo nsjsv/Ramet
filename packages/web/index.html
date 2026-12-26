@@ -9,8 +9,9 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- 让 iOS 能「添加到主屏幕」：只有这样打开的 Ramet 才能订阅系统通知 -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <script>
-      // 首帧前定好明暗（与 src/theme.ts 同一个 key 与取值）：模块脚本是 defer 的，等它就会先闪一下白底
+    <script data-cfasync="false">
+      // 首帧前定好明暗（与 src/theme.ts 同一个 key 与取值）：模块脚本是 defer 的，等它就会先闪一下白底。
+      // data-cfasync：站点挂在 Cloudflare 后面时，它的脚本优化会把没标的内联脚本推迟执行，等于白写
       ;(function () {
         var t = null
         try {

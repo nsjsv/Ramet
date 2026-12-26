@@ -26,10 +26,10 @@ import { DOMSerializer, Fragment } from '@milkdown/kit/prose/model'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import type { Ctx } from '@milkdown/kit/ctx'
-import { HocuspocusProvider } from '@hocuspocus/provider'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import { yXmlFragmentToProseMirrorFragment } from 'y-prosemirror'
-import { collabUrl } from './collab-url'
+import { openCollabDoc } from '../collab-doc'
 import { findBlock, type FoundBlock } from './block-id'
 
 export const blockSyncSchema = $nodeSchema('block_sync', () => ({
@@ -137,7 +137,7 @@ export const blockSyncView = $view(blockSyncSchema.node, (ctx: Ctx) => {
     }
 
     if (pageId && blockId) {
-      provider = new HocuspocusProvider({ url: collabUrl(), name: `page:${pageId}` })
+      provider = openCollabDoc(`page:${pageId}`)
       fragment = provider.document.getXmlFragment('prosemirror')
       fragment.observeDeep(render)
       provider.on('synced', render)

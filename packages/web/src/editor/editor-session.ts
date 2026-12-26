@@ -8,7 +8,7 @@ import { collab, collabServiceCtx } from '@milkdown/plugin-collab'
 import { undo, redo } from 'y-prosemirror'
 import { $prose } from '@milkdown/kit/utils'
 import { keymap } from '@milkdown/kit/prose/keymap'
-import { HocuspocusProvider } from '@hocuspocus/provider'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import type { NavigateFunction } from 'react-router-dom'
 import { api, type Page } from '../api'
@@ -85,7 +85,7 @@ import { imageDisplaySchema, imageView, lightboxPlugin, imageItemMark } from './
 import { uploadPlugin } from './upload'
 import { listDrag } from './list-drag'
 import { createPageDrop, setPageDropBridge } from './page-drop'
-import { collabUrl } from './collab-url'
+import { openCollabDoc } from '../collab-doc'
 import { docRail, type RailStore } from './doc-rail'
 import { docHeadActs } from './doc-acts'
 import { collectionInlineSchema, collectionLinkSchema, collectionPaste } from './collection-block'
@@ -180,7 +180,7 @@ export function startEditorSession(deps: EditorSessionDeps): () => void {
   let started = false
   let editor: Editor | undefined
 
-  const provider = new HocuspocusProvider({ url: collabUrl(), name: `page:${id}` })
+  const provider = openCollabDoc(`page:${id}`)
   const me = cursorIdentity(username)
   provider.setAwarenessField('user', me)
   providerRef.current = provider

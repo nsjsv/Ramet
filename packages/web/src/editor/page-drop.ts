@@ -12,14 +12,14 @@
  * 源页删块可撤销，但目标页的副本不会跟着撤（跨文档移动本就没有单一撤销栈）。
  */
 
-import { HocuspocusProvider } from '@hocuspocus/provider'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { yXmlFragmentToProseMirrorFragment, updateYFragment } from 'y-prosemirror'
 import { Fragment } from '@milkdown/kit/prose/model'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { $prose } from '@milkdown/kit/utils'
-import { collabUrl } from './collab-url'
+import { openCollabDoc } from '../collab-doc'
 import { hasInlineCollection } from './collection-block'
 import { COPY } from '../copy'
 import { findBlockIdPos } from './block-id'
@@ -147,7 +147,7 @@ export async function moveBlockToPage(sourcePageId: string, blockId: string, tar
     toast(COPY.collection.embed.noMove, { kind: 'error' })
     return false
   }
-  const provider = new HocuspocusProvider({ url: collabUrl(), name: `page:${targetPageId}`, quiet: true })
+  const provider = openCollabDoc(`page:${targetPageId}`)
   try {
     await waitSynced(provider)
     const ydoc = provider.document
