@@ -37,7 +37,9 @@ export function subscribeControl(cb: (ev: ControlEvent) => void): () => void {
       const known: ControlEvent[] = ['agents', 'inbox', 'memories', 'boards']
       emit(known.find((ev) => ev === payload) ?? 'changed')
     })
-    p.on('synced', () => {
+    // 断开时也会发一次（state 为 false），那时去补拉只会全部失败
+    p.on('synced', ({ state }: { state: boolean }) => {
+      if (!state) return
       emit('sync')
       for (const l of previewListeners) l(null)
     })
