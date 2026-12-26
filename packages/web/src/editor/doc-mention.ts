@@ -14,7 +14,7 @@
  *   - configDocMention(ctx)：走 editorViewOptionsCtx 通道拦 ↑/↓/Enter/Esc（PM 先咨询它再问插件 keymap，
  *     否则 listEnterKeymap 的 splitListItem 会抢先）。委托链保留既有 handleKeyDown（slash 也走这条通道，不能互相覆盖）。
  * 一次性触发（trigger-session.ts）：刚打出 `@`（行首 / 空白后，邮箱里的不算，规则在 mentionQuery）或 `[[` 的那一下开启会话，
- * 之后打字是筛选；光标离开 / 失焦 / Esc / 选中 / 没有候选就结束，光标挪回来不再弹。
+ * 之后打字是筛选；光标离开 / 失焦 / Esc / 选中就结束，光标挪回来不再弹；没有候选只是藏起来。
  * 行的分组与显示在 mention-rows.ts（与对话输入框同一份），图标在 mention-icon.ts，键位语义在 mention-nav.ts。
  * `@` 的分类导航：控制器持有 category（null 是顶层），会话换了（触发符位置变了）就归零；
  * skill / 成员来自缓存（mention-sources.ts），会话开启时后台补取，到了重画。
@@ -36,7 +36,7 @@ import { activate, mentionKey, type MentionKeyAction } from './mention-nav'
 import { mentionRows } from './mention-rows'
 import { mentionSources, warmMentionSources } from './mention-sources'
 import { agentPickRoute, commentRangeAt, type TextRange } from './doc-mention-ai'
-import { END_SESSION, endSessionSoon, parseAt, sessionField, type Session } from './trigger-session'
+import { END_SESSION, parseAt, sessionField, type Session } from './trigger-session'
 
 export interface DocMentionOptions {
   /** 页面目录（Editor 的 listPages 结果），候选来源 */
@@ -268,7 +268,7 @@ function move(c: DocMentionController, delta: number): void {
   setActive(c, (((c.activeIndex + delta) % n) + n) % n)
 }
 
-/** 每次 PM 更新重算：会话、查询、候选、渲染、定位。没有候选就结束会话 */
+/** 每次 PM 更新重算：会话、查询、候选、渲染、定位 */
 function refresh(view: EditorView, c: DocMentionController): void {
   if (!c.opts.enabled || !view.hasFocus() || !view.editable) return reset(c)
   const hit = queryAt(view)
@@ -286,11 +286,7 @@ function refresh(view: EditorView, c: DocMentionController): void {
   c.query = hit.query
   const sources = mentionSources(c.opts.pages(), c.opts.agents(), c.opts.pageId)
   c.matches = candidatesFor({ trigger: hit.trigger, start: 0, end: 0, query: hit.query }, sources, hit.trigger === '@' ? c.category : null)
-  if (c.matches.length === 0) {
-    reset(c)
-    endSessionSoon(view, (tr) => tr.setMeta(docMentionKey, END_SESSION), () => docMentionKey.getState(view.state) !== null)
-    return
-  }
+  if (c.matches.length === 0) return hide(c)
   // 筛选结果变了（打字）回到第一项，只是重画（协同、目录到达）保持当前项
   if (hit.query !== c.lastQuery || c.activeIndex >= c.matches.length) c.activeIndex = 0
   c.lastQuery = hit.query

@@ -22,7 +22,7 @@ import { REMEMBER_COMMAND } from '../memory/remember'
 import { startMessageDraft } from './doc-send'
 import { pickAndInsert } from './upload'
 import { iconSvg, type IconName } from '../icons'
-import { END_SESSION, endSessionSoon, parseAt, sessionField, slashQuery, type Session } from './trigger-session'
+import { END_SESSION, parseAt, sessionField, slashQuery, type Session } from './trigger-session'
 // 补丁版 SlashProvider：修 isSame 被后续 no-op 事务顶掉导致 IME 提交 "/" 后菜单不弹，详见 vendor/plugin-slash-patched.js 头部
 import { SlashProvider } from '../vendor/plugin-slash-patched'
 import { insertTable } from './table-ops'
@@ -468,7 +468,7 @@ export function configSlash(ctx: Ctx, actions: SlashActions) {
     ...prev,
     view: (view: EditorView) => {
       const { menu: content, nav, refreshAgentItems, refreshSkills, filter } = buildSlashMenu(view, actions)
-      // 显隐 = 一次性触发会话开着 + 有焦点 + 可编辑 + 筛完还有项（没有 → 结束会话，之后不再复活）。
+      // 显隐 = 一次性触发会话开着 + 有焦点 + 可编辑 + 筛完还有项。
       // 关掉官方 200ms debounce，菜单立即出；时序问题已由补丁版 isSame 解决，debounce 不再承担兜底职责
       const provider = new SlashProvider({
         content,
@@ -476,10 +476,7 @@ export function configSlash(ctx: Ctx, actions: SlashActions) {
         shouldShow: (v: EditorView) => {
           if (!v.editable || !(v.hasFocus() || content.contains(document.activeElement))) return false
           const q = sessionQuery(v)
-          if (q === null) return false
-          if (filter(q) > 0) return true
-          endSessionSoon(v, (tr) => tr.setMeta(slashSessionKey, END_SESSION), () => slashSessionKey.getState(v.state) !== null)
-          return false
+          return q !== null && filter(q) > 0
         },
       })
       let shown = false

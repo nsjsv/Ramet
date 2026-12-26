@@ -164,14 +164,18 @@ export type BlockIdPatch = { pos: number; id: string }
 
 type Holder = { pos: number; node: PMNode; addressable: boolean }
 
+/** 空片段渲染出的占位文档（schema 默认的一个空段落）不是内容，不发 id。y-prosemirror 只在文档与
+ * createAndFill() 不同时才把它写进 Yjs：给占位补 id 会让它变成内容被写进共享文档，新设备在服务端内容
+ * 到达前建好编辑器时，它与随后到达的正文并发合并，正文首尾就多出一个空段落。 */
+function isPlaceholder(doc: PMNode): boolean {
+  const placeholder = doc.type.createAndFill()
+  return placeholder !== null && doc.content.findDiffStart(placeholder.content) === null
+}
+
 /** 算出让文档满足不变量所需的 id 改写（全合规返回空数组）。只走块级节点，文本块与原子块不再下钻。
  * 改写只动 attrs、不改尺寸，返回的 pos 对同一份 doc 依次 setNodeMarkup 都有效。 */
 export function planBlockIds(doc: PMNode, newId: () => string): BlockIdPatch[] {
-  // 空片段渲染出的占位文档（schema 默认的一个空段落）不是内容，不发 id。y-prosemirror 只在文档与
-  // createAndFill() 不同时才把它写进 Yjs：给占位补 id 会让它变成内容被写进共享文档，新设备在服务端内容
-  // 到达前建好编辑器时，它与随后到达的正文并发合并，正文首尾就多出一个空段落。
-  const placeholder = doc.type.createAndFill()
-  if (placeholder && doc.content.findDiffStart(placeholder.content) === null) return []
+  if (isPlaceholder(doc)) return []
   const patches: BlockIdPatch[] = []
   const byId = new Map<string, Holder[]>()
   doc.descendants((node, pos, parent) => {
@@ -216,6 +220,16 @@ export const ensureBlockIds = $prose(() => {
       for (const { pos, id } of patches) tr.setNodeAttribute(pos, 'id', id)
       if (trs.some((t) => t.getMeta(ySyncPluginKey)?.isChangeOrigin)) tr.setMeta('addToHistory', false)
       return tr
+    },
+    props: {
+      handleDOMEvents: {
+        // 改 id 会重建那一块的 DOM。空白页的占位段落等第一个字母进来才补的话，输入法正在拼的字会断掉（拼 nihao 留下 n你好），
+        // 所以拼之前就补上：开始拼字就是要写了，和直接打字一样算内容
+        compositionstart: (view) => {
+          if (view.editable && isPlaceholder(view.state.doc)) view.dispatch(view.state.tr.setNodeAttribute(0, 'id', randomUuid()))
+          return false
+        },
+      },
     },
     view: (view) => {
       editable = view.editable

@@ -2,14 +2,14 @@
  * 菜单显隐不能无状态地看光标前像不像一段查询：光标挪回旧的 `/`、`@` 后面菜单会又冒出来；
  * 中文没有空格，`@` 后面接着写正文，查询词一直不终止，菜单（连同「没有匹配」）会一直挂着。
  * 所以做成会话：只有刚打出触发符的那一下开启，之后打字是筛选；会话一结束不再复活。
- *   结束：光标离开触发符所在的那段查询 / 触发符被删 / 失焦 / Esc / 选中一项 / 没有候选（后三者由宿主调 end）。
+ *   结束：光标离开触发符所在的那段查询 / 触发符被删 / 失焦 / Esc / 选中一项（后三者由宿主调 end）。
+ *   没有候选不结束，宿主只把菜单藏起来：拼音拼到一半的字母多半什么都匹配不到，选完字才是真的查询词。
  *   不开启：协同端写入、撤销重做（y-sync 事务）、粘贴 / 拖放进来的触发符、只是把光标挪到触发符后面。
  * 查询怎么解析（触发符规则、查询词字符集）归各自的 parser（mention-query.ts 的 mentionQuery、本文件的 slashQuery），
  * 这里只管会话。PM 宿主（文档 `/`、文档 `@`）用 sessionField；textarea 宿主（对话输入框 `@`）直接用 advance。 */
 
 import type { EditorState, Transaction } from '@milkdown/kit/prose/state'
 import type { ResolvedPos } from '@milkdown/kit/prose/model'
-import type { EditorView } from '@milkdown/kit/prose/view'
 import { ySyncPluginKey } from 'y-prosemirror'
 
 /** 一个解析结果：触发符、它在文本里的下标、触发符与光标之间的查询词 */
@@ -67,7 +67,7 @@ export function parseAt(state: EditorState, parse: Parser, where: ($from: Resolv
   return p ? { ...p, at: $from.start() + p.start } : null
 }
 
-/** 宿主手动结束会话（Esc / 选中 / 没有候选 / 失焦）用的 meta 值 */
+/** 宿主手动结束会话（Esc / 选中 / 失焦）用的 meta 值 */
 export const END_SESSION = 'end'
 
 /** PM 插件 state 字段：挂到宿主插件的 `state` 上。meta === END_SESSION 结束；其余按 advance 推进 */
@@ -83,12 +83,4 @@ export function sessionField(meta: (tr: Transaction) => unknown, parse: Parser, 
       return advance(mapped && mapped.at === prev?.at ? prev : mapped, parsed, startedNow)
     },
   }
-}
-
-/** 在下一个微任务里结束会话（宿主常在 view.update 里发现没有候选，那时不能同步 dispatch） */
-export function endSessionSoon(view: EditorView, setMeta: (tr: Transaction) => Transaction, alive: () => boolean): void {
-  queueMicrotask(() => {
-    if (view.isDestroyed || !alive()) return
-    view.dispatch(setMeta(view.state.tr))
-  })
 }

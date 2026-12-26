@@ -423,14 +423,6 @@ export default function ChatView({
     setMentionCat(null)
     if (next) void warmMentionSources(pages, pageId).then(() => setSourcesTick((t) => t + 1))
   }
-  // 没有候选就结束会话；页面目录还没到（null）时先不判
-  const noMatch = mention !== null && pages !== null && matches.length === 0
-  useEffect(() => {
-    if (!noMatch) return
-    mentionSession.current = null
-    setMention(null)
-    setMentionCat(null)
-  }, [noMatch])
   const hostRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<ComposerInputHandle>(null)
   // Genet 页：派出去的任务页链接后面挂运行状态（assistant/task-status.ts）

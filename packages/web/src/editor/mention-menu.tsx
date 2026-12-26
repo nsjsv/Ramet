@@ -2,7 +2,7 @@
  * 只渲染：键盘导航状态（activeIndex / 进入的分类 / 键位）与一次性触发会话在 ChatView，选中只有一条路径
  * onAct(activate(candidate))，鼠标点击与 Enter / Tab 走同一条。候选与触发规则在 mention-query.ts，分组与每行显示在
  * mention-rows.ts，图标在 mention-icon.ts，键位语义在 mention-nav.ts（文档模式的 doc-mention.ts 用同一份）。
- * 没有候选时 ChatView 直接结束会话，这里不画空态。
+ * 没有候选时 ChatView 不挂它，这里不画空态。
  * 样式 .pop-card / .pop-row 见 styles/menus.css，定位 .chat-mention 与 .mention-list / .mention-foot 见 styles/chat.css */
 
 import type { Page } from '../api'
