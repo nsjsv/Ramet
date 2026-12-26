@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { landingPage, lastSpaceId, rememberPage, rememberSpace } from './last-place'
+import { landingPage, lastRoute, lastSpaceId, rememberPage, rememberRoute, rememberSpace } from './last-place'
 import { recentPageIds, recordRecentPage } from './recent-pages'
 
 const page = (id: string, parent: string | null = null, more: { private_owner?: string | null; in_page_tree?: boolean; space_id?: string } = {}) => ({
@@ -58,5 +58,13 @@ describe('进空间时打开哪一页', () => {
     expect(landingPage([doc, mine], 's1', 'me')?.id).toBe('mine')
     expect(landingPage([doc], 's1', 'me')?.id).toBe('doc')
     expect(landingPage([], 's1', 'me')).toBeNull()
+  })
+
+  it('停在收件箱离开，回来还在收件箱；路过首页、接受邀请不算停', () => {
+    rememberRoute('me', '/inbox')
+    rememberRoute('me', '/')
+    rememberRoute('me', '/join/abc')
+    expect(lastRoute('me')).toBe('/inbox')
+    expect(lastRoute('new')).toBeNull()
   })
 })

@@ -4,7 +4,7 @@
 // 能拖时整张卡片可拖（拖放状态由所在视图管，这里只报起止），编辑中不拖。
 // 刚新建的卡片，标题就地输入（Enter / 失焦改名，Esc 或留空不改）。
 // 多选：⌘ / Ctrl 点切换、Shift 点连选（卡片上不放勾选框），优先于编辑。
-// 卡片用 data-card 而不是表格的 data-row-id：整页集合「后退回到原位置」按表格 / 列表的行锚定，看板的列各自滚动、画廊不要求，都不参与。
+// 卡片用 data-card 而不是表格的 data-row-id：表格的拖选、填充按 data-row-id 找行，卡片不能混进去。
 import type { ReactNode } from 'react'
 import type * as Y from 'yjs'
 import type { CollectionProp, CollectionRow, PropValue } from '@ramet/shared/collection-model'

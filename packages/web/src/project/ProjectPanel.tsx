@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type PointerEvent, type ReactNode } from 'react'
 import { ApiError } from '../api'
 import { COPY } from '../copy'
+import { keep, recall } from '../device-memory'
 import { agentStateFor, subscribeAgentEvents } from '../editor/agent-bar'
 import { Icon } from '../icons'
 import ChangesTab from './ChangesTab'
@@ -41,7 +42,12 @@ export default function ProjectPanel({
   const [tick, setTick] = useState(0)
   // ⌘J 写过文件的次数：只让改动分页刷新（文件查看器自己已经拿到了新内容，不必再读一遍，主人的审计里也不该多一条读文件）
   const [writes, setWrites] = useState(0)
-  const [openPath, setOpenPath] = useState<string | null>(null)
+  const fileKey = `ramet.project.file.${pageId}.${agent}`
+  const [openPath, setOpenPathState] = useState<string | null>(() => recall(fileKey))
+  const setOpenPath = (path: string | null): void => {
+    setOpenPathState(path)
+    keep(fileKey, path)
+  }
   const [diffPath, setDiffPath] = useState<string | null>(null)
   const [quick, setQuick] = useState(false)
   const [seen, setSeen] = useState<ReadonlySet<ProjectTab>>(() => new Set([tab]))

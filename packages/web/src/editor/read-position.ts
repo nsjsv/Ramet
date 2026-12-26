@@ -1,8 +1,7 @@
-// ---------- 后退 / 前进回到原位（文档模式与集合页） ----------
-// 文档页用 useReadPosition（锚 = 顶层块），集合页用同一个 useScrollAnchor（锚 = 表格的行，collection/CollectionPage.tsx）。
+// ---------- 回到一页时停在上次看到的地方（文档模式与集合页） ----------
+// 文档页用 useReadPosition（锚 = 顶层块），集合页用同一个 useScrollAnchor（锚 = 行 / 卡片，collection/CollectionPage.tsx）。
 // .main 是所有路由共用的滚动口，所以换页一律先归零，否则上一页残留的 scrollTop 会被新页高度截断成半截位置；
-// 只有浏览器后退 / 前进（react-router 的 POP）回到某条历史记录时，才把位置放回离开时的样子。
-// 记录只在本标签页内存里（按历史记录的 location.key），刷新即清。
+// 再把这一页放回离开时的样子。怎么回来的都一样（侧栏点进来、后退、刷新、隔天再开），按页记在 kept-places.ts。
 // 记的是视口顶上那一块的 id + 块顶到滚动口顶的距离，而不是 scrollTop：图片 / 公式晚到撑高也回得到同一段。
 //
 // 恢复：编辑器建好 / ws synced（editorTick）与正文每次长高都对一次锚，直到
@@ -10,23 +9,18 @@
 // 恢复期间不记，并关掉浏览器的滚动锚定（它也改 scrollTop，会被误判成「别处滚了」）。
 // 对话模式不管（chat-follow 贴底）；进页时带 ?block= 也不恢复（定位优先）。
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { useLocation, useNavigationType } from 'react-router-dom'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { findBlockIdPos } from './block-id'
 import { readViewMode } from '../view-mode'
+import { placeOf, savePlaces, setPlace, type Place } from './kept-places'
 
 const SETTLE_MS = 3000
-
-type Anchor = { b: string; y: number }
 
 /** 可当锚的元素（按文档顺序）：id 跨渲染稳定（块 id / 行 id） */
 export type ScrollTarget = { id: string; el: HTMLElement }
 
-/** 历史记录 key → 离开时的锚（本标签页内存；在页顶不记） */
-const positions = new Map<string, Anchor>()
-
 /** 视口顶上那一块：第一个底边越过滚动口顶边的锚元素。在页顶返回 null */
-function capture(targets: Iterable<ScrollTarget>, scroller: HTMLElement): Anchor | null {
+function capture(targets: Iterable<ScrollTarget>, scroller: HTMLElement): Place | null {
   if (scroller.scrollTop < 1) return null
   const top = scroller.getBoundingClientRect().top
   for (const t of targets) {
@@ -36,8 +30,13 @@ function capture(targets: Iterable<ScrollTarget>, scroller: HTMLElement): Anchor
   return null
 }
 
+const hasTarget = (targets: Iterable<ScrollTarget> | null): boolean => {
+  for (const _ of targets ?? []) return true
+  return false
+}
+
 /** 把锚元素放回原来的高度；它还没到（缓存是旧的 / 等 ws / 行还没加载）返回 false */
-function apply(el: HTMLElement | null, scroller: HTMLElement, anchor: Anchor): boolean {
+function apply(el: HTMLElement | null, scroller: HTMLElement, anchor: Place): boolean {
   if (!el) return false
   const dy = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.y
   if (Math.abs(dy) >= 1) scroller.scrollTop += dy
@@ -108,23 +107,20 @@ export function useScrollAnchor(p: {
   restorable?: (pageId: string) => boolean
   more?: () => void
 }): void {
-  const entryKey = useLocation().key
-  const back = useNavigationType() === 'POP'
-  const o = { ...p, entryKey, back }
-  const live = useRef(o)
-  live.current = o
+  const live = useRef(p)
+  live.current = p
   // 本页的恢复动作（换页的 layout effect 里建、tick effect 里补一枪）；null = 不在恢复期
   const restoreRef = useRef<(() => void) | null>(null)
 
   useLayoutEffect(() => {
-    const pageId = o.pageId
+    const pageId = p.pageId
     const root = live.current.rootRef.current
     const scroller = root?.closest<HTMLElement>('.main')
     if (!pageId || !root || !scroller) return
-    const entry = live.current.entryKey
     const canRestore = live.current.restorable?.(pageId) ?? true
-    const saved = live.current.back && canRestore && !live.current.skip ? positions.get(entry) ?? null : null
+    const saved = canRestore && !live.current.skip ? placeOf(pageId) : null
     let restoring = saved !== null
+    let found = false
     let ownTop = 0
     let raf = 0
     let settleTimer = 0
@@ -139,8 +135,17 @@ export function useScrollAnchor(p: {
     }
     const restore = (): void => {
       if (!restoring || !saved) return
-      if (apply(live.current.locate(saved.b), scroller, saved)) ownTop = scroller.scrollTop
-      else live.current.more?.()
+      if (apply(live.current.locate(saved.b), scroller, saved)) {
+        found = true
+        ownTop = scroller.scrollTop
+      } else live.current.more?.()
+      // 内容到了才开始数：网慢时页面几秒后才出来，不能那之前就放弃
+      if (!settleTimer && hasTarget(live.current.targets())) {
+        settleTimer = window.setTimeout(() => {
+          if (!found) setPlace(pageId, null) // 那一块已经没了：不忘掉的话，每次进来都要为找它把行一页页取一遍
+          settle()
+        }, SETTLE_MS)
+      }
     }
     const onScroll = (): void => {
       if (restoring) {
@@ -155,14 +160,11 @@ export function useScrollAnchor(p: {
         raf = 0
         const targets = live.current.targets()
         if (!targets || !live.current.enabled) return
-        const anchor = capture(targets, scroller)
-        if (anchor) positions.set(entry, anchor)
-        else positions.delete(entry)
+        setPlace(pageId, capture(targets, scroller))
       })
     }
     const observer = new ResizeObserver(restore)
     if (restoring) {
-      settleTimer = window.setTimeout(settle, SETTLE_MS)
       scroller.style.setProperty('overflow-anchor', 'none')
       restoreRef.current = restore
       observer.observe(root)
@@ -177,10 +179,11 @@ export function useScrollAnchor(p: {
       for (const t of userInput) scroller.removeEventListener(t, settle)
       scroller.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(raf)
+      savePlaces()
     }
-  }, [o.pageId])
+  }, [p.pageId])
 
   useEffect(() => {
     restoreRef.current?.()
-  }, [o.tick])
+  }, [p.tick])
 }

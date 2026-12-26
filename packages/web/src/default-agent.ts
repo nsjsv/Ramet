@@ -3,9 +3,10 @@ import { toolOf } from '@ramet/shared/reply-stats'
 import { api, type AgentInfo } from './api'
 import { builtinAgent } from './assistant/identity'
 import { subscribeControl } from './control'
+import { keep, recall } from './device-memory'
 
 /* ---------- 默认 agent 设置 ----------
- * 存 localStorage 的偏好（用户上次选的 agent id）。id 不能是硬编码白名单：agent 由部署方
+ * 记在这台浏览器上的偏好（用户上次选的 agent id）。id 不能是硬编码白名单：agent 由部署方
  * 配置（本机 CLI）或 connector 上报（复合 id `c:<connectorId>:<agentId>`），前端只知道"服务端
  * 给了哪些"。所以这里只存字符串；「这个 id 现在还可不可用」由 useAgents() 的实时列表判定，
  * 不在读写处静默改写用户的选择。 */
@@ -16,11 +17,7 @@ const listeners = new Set<() => void>()
 
 /** 上次选择的 agent id；'' = 没选过（调用方回落到列表第一个） */
 export function getDefaultAgent(): string {
-  try {
-    return localStorage.getItem(KEY) ?? ''
-  } catch {
-    return '' // 隐私模式/quota：按未选
-  }
+  return recall(KEY) ?? ''
 }
 
 /** 默认 agent 变化订阅。编辑器（AI 块 logo 装饰）等非 React 消费方用它重算 */
@@ -34,11 +31,7 @@ export function subscribeDefaultAgent(cb: () => void): () => void {
 export function setDefaultAgent(agent: string): void {
   // 前端自带的 agent（Genet）只在它自己的页上能用，当不了新页面的默认：选它不改全局默认
   if (builtinAgent(agent)) return
-  try {
-    localStorage.setItem(KEY, agent)
-  } catch (err) {
-    console.error('save default agent failed:', err)
-  }
+  keep(KEY, agent)
   listeners.forEach((l) => l())
 }
 

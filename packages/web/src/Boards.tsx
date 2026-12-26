@@ -20,6 +20,7 @@ import { uploadFile } from './editor/media'
 import { PageTreeBoard, type PageDrag, type PageNode } from './PageTree'
 import { publishBoards } from './boards-store'
 import { Icon } from './icons'
+import { useKeptScroll } from './kept-scroll'
 import { usePersistentSet } from './tree-state'
 import { confirmDialog } from './ui/dialog'
 import { toast, toastError } from './ui/toast'
@@ -78,8 +79,10 @@ export default function Boards({
   /** 树结构变化（拖拽/改名）后通知 Shell 刷新 */
   onPageChanged: () => void
 }) {
-  /** 整块折叠态（key=section 标识：页面树用空间 id，目录树用 boardId） */
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  /** 整块折叠态（key=section 标识：页面树用空间 id，目录树用 boardId）；跨刷新保持 */
+  const [collapsed, toggleSection] = usePersistentSet('ramet.tree.sections')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(scrollRef, `sidebar:${selectedSpaceId ?? ''}`, 'scrollTop')
   /** 本次挂载里用户亲手开合过的 section：只有它们展开时播入场 */
   const [toggled, setToggled] = useState<Set<string>>(new Set())
   /** 目录行展开态（key=folderId；与 section 折叠 Set 分开存）；跨刷新保持 */
@@ -153,12 +156,7 @@ export default function Boards({
   }
 
   function toggleCollapsed(id: string): void {
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    toggleSection(id)
     setToggled((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
   }
 
@@ -458,7 +456,7 @@ export default function Boards({
   }
 
   return (
-    <div className="dirboards">
+    <div className="dirboards" ref={scrollRef}>
       {menu && <div className="space-menu-backdrop" onClick={() => setMenu(null)} />}
       {showPageTree && selectedSpaceId && (
         <section key={pageKey} className={'dir-board' + (collapsed.has(pageKey) ? ' closed' : '')}>

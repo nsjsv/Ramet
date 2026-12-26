@@ -1,8 +1,9 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { usePageAgent } from '../editor/agent-bar'
 import { useAgents } from '../default-agent'
+import { keep, onMemoryOwner, recall } from '../device-memory'
 
-/* ---------- 项目面板的外壳状态：开合 / 宽度 / 当前分页（跨刷新记住，localStorage）----------
+/* ---------- 项目面板的外壳状态：开合 / 宽度 / 当前分页（跨刷新记住）----------
  * 一个偏好一个所有者（同 view-mode / default-agent 的做法）：顶栏按钮、⌘E、面板本身读写同一份 store。
  * 「面板开着」只是用户的意愿；真正出现还要看当前页面的 agent 是不是一台自己能用的机器（useProjectTarget）。 */
 
@@ -19,29 +20,13 @@ export const PROJECT_TABS: readonly ProjectTab[] = ['round', 'files', 'changes',
 
 const clampWidth = (w: number): number => Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, Math.round(w)))
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null // 隐私模式 / quota：按没记过
-  }
-}
-
-function write(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    // 只丢记忆，不阻断交互
-  }
-}
-
 type Shell = { open: boolean; width: number; tab: ProjectTab }
 
 function initial(): Shell {
-  const width = Number(read(KEY_WIDTH))
-  const tab = read(KEY_TAB)
+  const width = Number(recall(KEY_WIDTH))
+  const tab = recall(KEY_TAB)
   return {
-    open: read(KEY_OPEN) === '1',
+    open: recall(KEY_OPEN) === '1',
     width: width >= WIDTH_MIN && width <= WIDTH_MAX ? clampWidth(width) : WIDTH_DEFAULT,
     tab: PROJECT_TABS.includes(tab as ProjectTab) ? (tab as ProjectTab) : 'files',
   }
@@ -49,6 +34,7 @@ function initial(): Shell {
 
 let shell: Shell = initial()
 const listeners = new Set<() => void>()
+onMemoryOwner(() => set(initial()))
 
 function set(next: Partial<Shell>): void {
   shell = { ...shell, ...next }
@@ -65,7 +51,7 @@ const subscribe = (cb: () => void): (() => void) => {
 export const useProjectShell = (): Shell => useSyncExternalStore(subscribe, () => shell)
 
 export function setProjectOpen(open: boolean): void {
-  write(KEY_OPEN, open ? '1' : '0')
+  keep(KEY_OPEN, open ? '1' : '0')
   set({ open })
 }
 
@@ -92,14 +78,14 @@ export function onQuickOpenRequest(cb: () => void): () => void {
 }
 
 export function setProjectTab(tab: ProjectTab): void {
-  write(KEY_TAB, tab)
+  keep(KEY_TAB, tab)
   set({ tab })
 }
 
-/** 拖动中只改内存（面板宽度每帧变，别每帧写 localStorage）；松手再 commit */
+/** 拖动中只改内存（面板宽度每帧变，别每帧写记忆）；松手再 commit */
 export function setProjectWidth(width: number, commit = false): void {
   const w = clampWidth(width)
-  if (commit) write(KEY_WIDTH, String(w))
+  if (commit) keep(KEY_WIDTH, String(w))
   set({ width: w })
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { COPY } from '../copy'
 import { Icon } from '../icons'
+import { usePersistentSet } from '../tree-state'
 import FileViewer from './FileViewer'
 import { flattenTree, loadedDirs, sizeLabel, type DirState, type TreeRow } from './file-tree'
 import { errMessage } from './labels'
@@ -40,7 +41,7 @@ export default function FilesTab({
   onWritten: () => void
 }) {
   const [dirs, setDirs] = useState<ReadonlyMap<string, DirState>>(new Map())
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [expanded, toggleExpanded] = usePersistentSet(`ramet.project.dirs.${pageId}.${agent}`)
   const expandedRef = useRef(expanded)
   expandedRef.current = expanded
   const loadedTick = useRef(-1)
@@ -64,13 +65,8 @@ export default function FilesTab({
   }, [active, enabled, tick, fetchDir])
 
   function toggle(path: string): void {
-    const next = new Set(expanded)
-    if (next.has(path)) next.delete(path)
-    else {
-      next.add(path)
-      if (dirs.get(path)?.status !== 'ok') fetchDir(path) // 没拉过 / 上次失败：现在拉
-    }
-    setExpanded(next)
+    if (!expanded.has(path) && dirs.get(path)?.status !== 'ok') fetchDir(path) // 没拉过 / 上次失败：现在拉
+    toggleExpanded(path)
   }
 
   /** 方向键在树里移动：↑↓ 换行，→ 展开，← 收起 */

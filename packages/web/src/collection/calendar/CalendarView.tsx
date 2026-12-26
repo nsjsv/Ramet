@@ -19,7 +19,7 @@ import { CellEditor } from '../cells/CellEditor'
 import type { CollectionHandle } from '../collection-store'
 import { RANGE_ROWS_CAP } from '../collection-windows'
 import { DateSetup } from '../date-setup'
-import { readPersonal, writePersonal } from '../personal'
+import { keep, recall } from '../../device-memory'
 import { Popover } from '../../ui/popover'
 import { useRangeRows } from '../range-rows'
 import { localDay, monthOf, shiftMonth } from '../../ui/date-model'
@@ -42,7 +42,7 @@ type Props = {
 const monthKey = (viewId: string): string => `ramet.collection.calendar.${viewId}`
 
 function readMonth(viewId: string): string {
-  const saved = readPersonal(monthKey(viewId))
+  const saved = recall(monthKey(viewId))
   return isMonth(saved) ? saved : monthOf(localDay())
 }
 
@@ -84,7 +84,7 @@ export default function CalendarView({ handle, schema, view, readOnly, spaceId, 
 
   const setMonth = (next: string): void => {
     setMonthState(next)
-    writePersonal(monthKey(view.id), next)
+    keep(monthKey(view.id), next)
   }
   const today = localDay()
 

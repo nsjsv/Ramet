@@ -8,6 +8,7 @@ import CommentComposer from './CommentComposer'
 import CommentThread, { type CommentCtx } from './CommentThread'
 import type { Thread } from './comments-api'
 import { createThread, markThreadRead, useComments } from './comments-store'
+import { keepUnsent, unsent } from '../unsent'
 
 const C = COPY.comments
 
@@ -55,11 +56,14 @@ export default function PageDiscussion({ pageId, ctx }: { pageId: string; ctx: C
       )}
       {!ctx.readOnly && (
         <CommentComposer
+          key={pageId}
           getSchema={ctx.getSchema}
           tick={ctx.tick}
           spaceId={ctx.spaceId}
           privatePage={ctx.privatePage}
           placeholder={C.pagePlaceholder}
+          initial={unsent(`discussion:${pageId}`)}
+          onText={(text) => keepUnsent(`discussion:${pageId}`, text)}
           onSubmit={async (text) => {
             await createThread('page', text)
           }}

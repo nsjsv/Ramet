@@ -36,6 +36,8 @@ interface Props {
   placeholder: string | ((ai: string | null) => string)
   initial?: string
   autoFocus?: boolean
+  /** 框里的字变了（发出去清空也算）：谁开的框谁记着没发出去的字 */
+  onText?: (text: string) => void
   /** 失败时抛错（输入框保留原文、显示错误） */
   onSubmit: (text: string) => Promise<void>
   /** 给了就有「取消」按钮，Esc 也走它 */
@@ -79,7 +81,7 @@ function DraftLine({ draft }: { draft: ReplyDraft }) {
   )
 }
 
-export default function CommentComposer({ getSchema, tick, spaceId, privatePage, placeholder, initial = '', autoFocus, onSubmit, onCancel, onEscape, submitLabel, draftFor }: Props) {
+export default function CommentComposer({ getSchema, tick, spaceId, privatePage, placeholder, initial = '', autoFocus, onText, onSubmit, onCancel, onEscape, submitLabel, draftFor }: Props) {
   const ref = useRef<ComposerInputHandle>(null)
   const [empty, setEmpty] = useState(!initial.trim())
   const [busy, setBusy] = useState(false)
@@ -180,6 +182,7 @@ export default function CommentComposer({ getSchema, tick, spaceId, privatePage,
     setError(null)
     try {
       await onSubmit(text)
+      onText?.('') // 发完框可能已经卸了（换成新串的卡片），下面这句清不到
       composer.setText('')
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : C.failed)
@@ -199,6 +202,7 @@ export default function CommentComposer({ getSchema, tick, spaceId, privatePage,
           placeholder={typeof placeholder === 'string' ? placeholder : placeholder(ai?.label ?? null)}
           onChange={(text, typed) => {
             onDraftEdit(text)
+            onText?.(text)
             setEmpty(!text.trim())
             syncMention(typed)
             setActive(0)

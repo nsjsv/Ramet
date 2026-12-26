@@ -14,6 +14,7 @@ import type * as Y from 'yjs'
 import type { CollectionRow, CollectionSchema, CollectionView } from '@ramet/shared/collection-model'
 import { COPY } from '../../copy'
 import { Icon } from '../../icons'
+import { useKeptScroll } from '../../kept-scroll'
 import { flip } from '../../motion'
 import BulkBar from '../BulkBar'
 import type { CollectionHandle } from '../collection-store'
@@ -72,6 +73,7 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
   const [dropAt, setDropAt] = useState<BoardDropAt | null>(null)
   const [naming, setNaming] = useState<string | null>(null)
   const boardRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(boardRef, view.id, 'scrollLeft')
   const picking = useRowPicking()
   const { picked, prune, clear } = picking
 

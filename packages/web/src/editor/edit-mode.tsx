@@ -2,11 +2,12 @@
  *   rich   所见即所得：ProseMirror 块编辑器，输入前缀（`# ` `- ` `> ` …）当场成型，删掉才变回来；
  *   source 源码：CodeMirror 编辑 markdown 原文，记号全部显示（只有样式高亮，source-editor.tsx）。
  * 过程页 / 对话视图没有 markdown 编辑，照常显示所见即所得（Editor.tsx 判定）。
- * 单一所有者：当前值、localStorage、订阅者都在这里。顶栏 ⋮ 菜单（EditModeItems）与设置弹窗读写同一份。
- * localStorage 里存的其它值（含已不存在的 `live`）一律读成所见即所得。 */
+ * 单一所有者：当前值、记忆、订阅者都在这里。顶栏 ⋮ 菜单（EditModeItems）与设置弹窗读写同一份。
+ * 存着的其它值（含已不存在的 `live`）一律读成所见即所得。 */
 
 import { useSyncExternalStore } from 'react'
 import { COPY } from '../copy'
+import { keep, onMemoryOwner, recall } from '../device-memory'
 import { Icon } from '../icons'
 
 export type EditMode = 'rich' | 'source'
@@ -14,15 +15,15 @@ export type EditMode = 'rich' | 'source'
 const KEY = 'ramet-edit-mode'
 
 function readStored(): EditMode {
-  try {
-    return localStorage.getItem(KEY) === 'source' ? 'source' : 'rich'
-  } catch {
-    return 'rich' // 隐私模式 / quota 时按默认
-  }
+  return recall(KEY) === 'source' ? 'source' : 'rich'
 }
 
 let current: EditMode = readStored()
 const listeners = new Set<() => void>()
+onMemoryOwner(() => {
+  current = readStored()
+  listeners.forEach((l) => l())
+})
 
 export function editMode(): EditMode {
   return current
@@ -31,11 +32,7 @@ export function editMode(): EditMode {
 export function setEditMode(next: EditMode): void {
   if (next === current) return
   current = next
-  try {
-    localStorage.setItem(KEY, next)
-  } catch {
-    // 隐私模式 quota：丢的只是偏好记忆
-  }
+  keep(KEY, next)
   listeners.forEach((l) => l())
 }
 

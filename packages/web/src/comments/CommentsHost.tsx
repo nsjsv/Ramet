@@ -13,14 +13,14 @@ import type { EditorView } from '@milkdown/kit/prose/view'
 import { COPY } from '../copy'
 import { findBlock } from '../editor/block-id'
 import { toast } from '../ui/toast'
-import { encodeAnchor, scrollToAnchor, setCommentMarks, yContextOf, type CommentMark } from './comment-anchor'
+import { commentRange, encodeAnchor, scrollToAnchor, setCommentMarks, yContextOf, type CommentMark } from './comment-anchor'
 import { setCommentEntry } from './comment-entry'
 import CommentPopover from './CommentPopover'
 import CommentsDrawer from './CommentsDrawer'
 import type { CommentSwitchState } from './CommentSwitches'
 import type { CommentCtx } from './CommentThread'
 import type { Thread } from './comments-api'
-import { DRAFT_ID, bindCommentsPage, openDraft, openDrawer, openThread, useComments } from './comments-store'
+import { DRAFT_ID, bindCommentsPage, openDraft, openDrawer, openThread, unsentNewComment, useComments } from './comments-store'
 import { blockText, mentionReplyBody, threadReplyBody } from './reply-context'
 import { startReplyDraft, stopReplyDraft } from './reply-draft'
 
@@ -149,6 +149,17 @@ export default function CommentsHost({ pageId, mode, getView, ctx, deepLink, rea
     const body = mentionReplyBody({ instruction: C.draftMentionInstruction, title, quote: blockText(node) })
     startReplyDraft({ target: DRAFT_ID, anchor }, body)
   }, [block, ours, s.loaded, pageId, ctx.tick, getView, ready, title, onDraftTaken])
+
+  // 上次写了一半的新评论：正文就绪后在原来那段字上接着写。只在进页时找一次，深链 / 代回复要开的框优先
+  const resumed = useRef('')
+  useEffect(() => {
+    if (!ours || mode !== 'auth' || !inline || resumed.current === pageId) return
+    const view = getView()
+    if (!view || !(ready?.() ?? true)) return // 等下一次 tick
+    resumed.current = pageId
+    const kept = deepLink || draftOn || popover ? null : unsentNewComment(pageId)
+    if (kept && commentRange(view, kept.anchor)) openDraft(kept.anchor, kept.text)
+  }, [ours, mode, inline, pageId, ctx.tick, getView, ready, deepLink, draftOn, popover])
 
   if (!ours) return null
   return (

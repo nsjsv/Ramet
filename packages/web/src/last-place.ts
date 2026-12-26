@@ -1,11 +1,13 @@
-/* ---------- 上次看到哪：上次的空间、每个空间上次打开的页 ----------
+/* ---------- 上次看到哪：上次停的地址、上次的空间、每个空间上次打开的页 ----------
  * 记在这台浏览器上，键带用户 id：同一台浏览器换个人登录，不能落到上一个人停的地方。
- * 进首页、切空间都由 landingPage 决定落到哪一页：记着的那页还在就回去，否则是侧栏里从上往下的第一页。 */
+ * 打开网站先回上次停的地址（文档不一定在侧栏选着的那个空间里，所以不能只按空间记）；那一页没了，以及切空间时，
+ * 由 landingPage 决定落到哪一页：这个空间记着的那页还在就回去，否则是侧栏里从上往下的第一页。 */
 import { pagesInPageTree } from '@ramet/shared/page-tree'
 import type { Page } from './api'
 import { pagesOfArea, type PageArea } from './page-area'
 
 const spaceKey = (uid: string): string => `ramet_last_space_${uid}`
+const routeKey = (uid: string): string => `ramet_last_route_${uid}`
 const pagesKey = (uid: string): string => `ramet_last_page_map_${uid}`
 
 /** 侧栏从上到下的几栏（Boards.tsx） */
@@ -25,6 +27,18 @@ export function lastSpaceId(uid: string): string | null {
 
 export function rememberSpace(uid: string, spaceId: string): void {
   save(spaceKey(uid), spaceId)
+}
+
+/** 上次停在哪个地址：文档、Genet、收件箱、空间 AI */
+export function lastRoute(uid: string): string | null {
+  return localStorage.getItem(routeKey(uid))
+}
+
+const STAY = /^\/(page|ai|inbox|spaces)(\/|$)/
+
+/** 首页、接受邀请这些只是路过，不算停过 */
+export function rememberRoute(uid: string, path: string): void {
+  if (STAY.test(path)) save(routeKey(uid), path)
 }
 
 /** 空间 id → 上次打开的页 id。失效的页（删了、换了空间）留着无害，landingPage 按当前列表核对 */

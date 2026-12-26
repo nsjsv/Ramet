@@ -45,6 +45,7 @@ import { AgentPanel, RunErrorBar, useAgentEvents } from './editor/agent-bar'
 import { attachBlockDragSelect } from './editor/block-select'
 import { usePageSession } from './editor/page-session'
 import { useFullWidth } from './editor/full-width'
+import { useHistoryDrawer } from './page-drawer'
 import { useReadPosition } from './editor/read-position'
 import CommentsHost from './comments/CommentsHost'
 import CommentMargin from './comments/CommentMargin'
@@ -89,7 +90,7 @@ export default function EditorPage({
   const blockProviderRef = useRef<BlockHandleProvider | TouchBlockSetup | null>(null)
   // 标题视图引用：快照面板恢复时对它 dispatch 协同事务
   const titleViewRef = useRef<EditorView | null>(null)
-  // 聊天 / 文档模式，按页面 id 记忆在 localStorage
+  // 聊天 / 文档模式，按页面 id 记忆在本机
   const [chatMode, setChatMode] = useState(() => readViewMode(id))
   // 右轨清单暂存（每页一个）：正文编辑器的插件往里推，右轨订阅它；状态留在右轨组件里，
   // 编辑 / 流式追加不牵动整页重渲染
@@ -137,7 +138,7 @@ export default function EditorPage({
     return provider && provider.configuration.name === `page:${id}` ? provider.document : undefined
   }, [id])
   // 右侧抽屉（更新 / 历史版本两个 Tab，打开落在「更新」）
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useHistoryDrawer(id)
 
   // ?block= 直访定位：URL 带目标块 id 时滚动到块并闪烁（editor/block-id.ts）。
   // 编辑器 create().then（editorTick+1）与 ws synced（同一 tick 信号）各尝试一次：
@@ -191,7 +192,7 @@ export default function EditorPage({
     return { body, title: titleViewRef.current ?? undefined }
   }, [])
 
-  // 换页先归零（.main 各页共用）；浏览器后退 / 前进回到离开时的位置（本标签页内存）
+  // 换页先归零（.main 各页共用），再回到这一页上次看到的地方
   useReadPosition({ pageId: id, rootRef, getView: getBodyView, tick: editorTick, enabled: !chatMode, skip: !!blockParam || !!commentParam })
   // 「最近修改」进页面就预取（⋮ 菜单与块手柄菜单打开即画，edit-marks-store.ts）
   useEffect(() => {
@@ -266,10 +267,9 @@ export default function EditorPage({
     [getViews],
   )
 
-  // 换页关面板：列表 / 选中态由组件随 pageId 自清理，这里只避免上一页的抽屉挂到新页（顶栏菜单 / 分享弹层由 TopBar 自收）。
+  // 换页：抽屉换成新页自己的（page-drawer.ts），列表 / 选中态由组件随 pageId 自清理，顶栏菜单 / 分享弹层由 TopBar 自收。
   // 源码编辑器按页 key：换页即卸载，把没写回的改动写回它挂载时取到的那一页（不会写错页），新页的编辑器建好后再挂
   useEffect(() => {
-    setHistoryOpen(false)
     resetFind() // 查找浮条跨页无意义（命中清单是本页文档的），换页即关
   }, [id])
 

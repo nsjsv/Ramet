@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { keep, recall } from './device-memory'
 
 /* ---------- 视图模式（文档 / 聊天）----------
  * 优先级：页面自己的记忆 > 全局默认（设置弹窗「编辑器」分页） > 文档。
@@ -8,31 +9,18 @@ import { useSyncExternalStore } from 'react'
 const VIEW_MODE_KEY_PREFIX = 'ramet:viewmode:'
 const DEFAULT_KEY = 'ramet:viewmode:default'
 
-/** localStorage 读取：隐私模式/quota 抛错时按文档模式 */
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
 function write(key: string, chat: boolean): void {
-  try {
-    localStorage.setItem(key, chat ? 'chat' : 'doc')
-  } catch (err) {
-    console.error('save view mode failed:', err)
-  }
+  keep(key, chat ? 'chat' : 'doc')
 }
 
 /** 该页是否为聊天模式（非法值/未选过 → 全局默认） */
 export function readViewMode(pageId: string | undefined): boolean {
   if (pageId) {
-    const own = read(VIEW_MODE_KEY_PREFIX + pageId)
+    const own = recall(VIEW_MODE_KEY_PREFIX + pageId)
     if (own === 'chat') return true
     if (own === 'doc') return false
   }
-  return read(DEFAULT_KEY) === 'chat'
+  return recall(DEFAULT_KEY) === 'chat'
 }
 
 /** 记下该页自己的选择（覆盖全局默认，只对该页生效） */
@@ -41,7 +29,7 @@ export function writeViewMode(pageId: string | undefined, chat: boolean): void {
 }
 
 export function getDefaultViewMode(): boolean {
-  return read(DEFAULT_KEY) === 'chat'
+  return recall(DEFAULT_KEY) === 'chat'
 }
 
 const listeners = new Set<() => void>()

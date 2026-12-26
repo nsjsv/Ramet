@@ -19,9 +19,10 @@ import CommentBody from './CommentBody'
 import CommentComposer from './CommentComposer'
 import { canDeleteComment, canEditComment } from './comment-ai'
 import type { Anchor, Comment, CommentAuthor, CommentCall, Thread } from './comments-api'
-import { DRAFT_ID, closePopover, createThread, editComment, openThread, removeComment, replyTo, setResolved } from './comments-store'
+import { DRAFT_ID, createThread, discardNewComment, editComment, keepNewComment, openThread, removeComment, replyTo, setResolved, useComments } from './comments-store'
 import { stopReplyDraft } from './reply-draft'
 import { confirmDialog } from '../ui/dialog'
+import { keepUnsent, unsent } from '../unsent'
 
 const C = COPY.comments
 
@@ -168,6 +169,7 @@ export default function CommentThread({ thread, ctx, autoFocus, onEscape }: { th
         <div className="cm-thread-foot">
           {!resolved && (
             <CommentComposer
+              key={thread.id}
               getSchema={ctx.getSchema}
               tick={ctx.tick}
               spaceId={ctx.spaceId}
@@ -177,6 +179,8 @@ export default function CommentThread({ thread, ctx, autoFocus, onEscape }: { th
               submitLabel={C.reply}
               onEscape={onEscape}
               draftFor={{ target: thread.id }}
+              initial={unsent(`comment:${thread.id}`)}
+              onText={(text) => keepUnsent(`comment:${thread.id}`, text)}
               onSubmit={(text) => replyTo(thread.id, text)}
             />
           )}
@@ -192,6 +196,7 @@ export default function CommentThread({ thread, ctx, autoFocus, onEscape }: { th
 /** 给刚选中的字写第一条评论（浮层与右侧草稿卡片共用）：发出后激活新串，取消 / Esc 收起（代回复的草稿还在生成就一起停掉）。
  *  initial = 框里预先写好的字（正文里 @空间 AI 开的框预填它的记号） */
 export function DraftComposer({ anchor, ctx, initial }: { anchor: Anchor; ctx: CommentCtx; initial?: string }) {
+  const { pageId } = useComments() // 发送途中换了页，也清的是这一页的
   return (
     <CommentComposer
       getSchema={ctx.getSchema}
@@ -202,9 +207,10 @@ export function DraftComposer({ anchor, ctx, initial }: { anchor: Anchor; ctx: C
       initial={initial}
       autoFocus
       draftFor={{ target: DRAFT_ID, anchor }}
+      onText={(text) => pageId && keepNewComment(pageId, anchor, text)}
       onCancel={() => {
         stopReplyDraft(DRAFT_ID)
-        closePopover()
+        discardNewComment()
       }}
       onSubmit={async (text) => {
         const created = await createThread('inline', text, anchor)

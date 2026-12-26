@@ -8,7 +8,9 @@
 import { useSyncExternalStore } from 'react'
 import { listenControl } from '../control'
 import { dropInboxItem } from '../inbox/inbox-store'
+import { drawerWasOpen, rememberDrawer } from '../page-drawer'
 import { selfId } from '../people'
+import { keepUnsent, unsent } from '../unsent'
 import { commentsApi, type Anchor, type Comment, type Thread } from './comments-api'
 
 /** 激活的串：看一个已有的串，或给刚选中的字写第一条评论（还没有串）。宽屏是右侧展开的卡片，窄屏是浮层。
@@ -85,7 +87,8 @@ export function bindCommentsPage(pageId: string, mode: 'auth' | 'public'): () =>
   const gen = generation
   inflight = false
   again = false
-  set({ ...EMPTY, pageId, mode, wide: state.wide }) // wide 是版面的事，不随换页清
+  // wide 是版面的事，不随换页清
+  set({ ...EMPTY, pageId, mode, wide: state.wide, drawer: mode === 'auth' && drawerWasOpen(pageId, 'comments') })
   void refreshComments()
   const off = mode === 'auth' ? listenControl((ev) => ev === 'sync' && scheduleRefresh()) : () => undefined
   return () => {
@@ -183,13 +186,37 @@ export function markThreadRead(threadId: string): void {
 
 // 激活串 / 写草稿顺手关抽屉：抽屉盖在右侧，会挡住评论栏；窄屏上它占满全宽，浮层也只能叠在它上面
 export function openThread(threadId: string): void {
-  set({ popover: { kind: 'thread', threadId }, drawer: false, expanded: null })
+  setDrawer(false)
+  set({ popover: { kind: 'thread', threadId } })
   markThreadRead(threadId)
 }
 
 export function openDraft(anchor: Anchor, initial?: string): void {
-  set({ popover: { kind: 'draft', anchor, ...(initial ? { initial } : {}) }, drawer: false, expanded: null })
+  setDrawer(false)
+  set({ popover: { kind: 'draft', anchor, ...(initial ? { initial } : {}) } })
 }
+
+// 选中一段字写的第一条评论还没有串可认，按页记一份，连锚点一起：离开这页再回来，在原来那段字上接着写
+const newCommentOf = (pageId: string): string => `new-comment:${pageId}`
+
+export function keepNewComment(pageId: string, anchor: Anchor, text: string): void {
+  keepUnsent(newCommentOf(pageId), text.trim() ? JSON.stringify({ anchor, text }) : '')
+}
+
+/** 这页写了一半的新评论；没有 = null */
+export function unsentNewComment(pageId: string): { anchor: Anchor; text: string } | null {
+  const kept = unsent(newCommentOf(pageId))
+  return kept ? (JSON.parse(kept) as { anchor: Anchor; text: string }) : null
+}
+
+/** 写着的新评论不要了（取消、Esc、关掉） */
+export function discardNewComment(): void {
+  if (state.pageId) keepUnsent(newCommentOf(state.pageId), '')
+  closePopover()
+}
+
+/** 新评论框里有写了的字：点到外面不收它 */
+export const writingNewComment = (): boolean => state.popover?.kind === 'draft' && !!state.pageId && unsentNewComment(state.pageId) !== null
 
 export function closePopover(): void {
   if (state.popover) set({ popover: null })
@@ -203,13 +230,19 @@ export function hoverThread(threadId: string | null): void {
   if (state.hover !== threadId) set({ hover: threadId })
 }
 
+function setDrawer(open: boolean, expanded: string | null = null): void {
+  if (state.pageId && state.mode === 'auth') rememberDrawer(state.pageId, 'comments', open)
+  if (open || state.drawer) set({ drawer: open, expanded })
+}
+
 export function openDrawer(expanded: string | null = null): void {
-  set({ drawer: true, expanded, popover: null })
+  set({ popover: null })
+  setDrawer(true, expanded)
   if (expanded) markThreadRead(expanded)
 }
 
 export function closeDrawer(): void {
-  if (state.drawer) set({ drawer: false, expanded: null })
+  setDrawer(false)
 }
 
 export function toggleDrawer(): void {

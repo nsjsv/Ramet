@@ -21,7 +21,7 @@ import { useRowsWindow, type CollectionHandle } from '../collection-store'
 import { RANGE_ROWS_CAP } from '../collection-windows'
 import { DateSetup } from '../date-setup'
 import { useLoadMore } from '../load-more'
-import { readPersonal, writePersonal } from '../personal'
+import { keep, recall } from '../../device-memory'
 import { localDay } from '../../ui/date-model'
 import { useRangeWindows } from '../range-rows'
 import {
@@ -72,7 +72,7 @@ const savedKey = (viewId: string): string => `ramet.collection.timeline.${viewId
 
 function readSaved(viewId: string): Saved {
   try {
-    const raw: unknown = JSON.parse(readPersonal(savedKey(viewId)) ?? 'null')
+    const raw: unknown = JSON.parse(recall(savedKey(viewId)) ?? 'null')
     const v = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
     return { scale: isScale(v.scale) ? v.scale : 'week', left: typeof v.left === 'string' && isCalendarDate(v.left) ? v.left : null }
   } catch {
@@ -169,10 +169,10 @@ export default function TimelineView({ handle, schema, view, readOnly, spaceId, 
   }, [shown])
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
 
-  // 记住刻度与左缘（停下来再写，滚动中不每帧写 localStorage）
+  // 记住刻度与左缘（停下来再写，滚动中不每帧写）
   useEffect(() => {
     if (vp.x < 0) return
-    const timer = setTimeout(() => writePersonal(savedKey(view.id), JSON.stringify({ scale, left: leftDay })), 400)
+    const timer = setTimeout(() => keep(savedKey(view.id), JSON.stringify({ scale, left: leftDay })), 400)
     return () => clearTimeout(timer)
   }, [view.id, scale, leftDay, vp.x])
 

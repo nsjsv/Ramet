@@ -5,6 +5,7 @@ import { subscribeControl } from './control'
 import { startFavoritesSync } from './favorites-store'
 import { setSelf } from './people'
 import { COPY } from './copy'
+import { keep, recall, setMemoryOwner } from './device-memory'
 import Sidebar from './Sidebar'
 import EditorPage from './Editor'
 import CollectionPage from './collection/CollectionPage'
@@ -16,7 +17,7 @@ import { Icon } from './icons'
 import { flip, motionMs } from './motion'
 import Login from './Login'
 import { api, setUnauthorizedHandler, type Page, type Space, type User } from './api'
-import { landingPage, lastSpaceId, rememberPage, rememberSpace } from './last-place'
+import { landingPage, lastRoute, lastSpaceId, rememberPage, rememberRoute, rememberSpace } from './last-place'
 import { recordRecentPage } from './recent-pages'
 import { applyPageSync, bindPageSync, createPageSyncer, loadPagesCache, writePagesCache } from './page-sync'
 import { isTouchEditor } from './editor/block-touch'
@@ -53,12 +54,12 @@ const RESUMABLE_PATH = /^\/((join|connect)\/[^/?]+|oauth\/authorize)(\?|$)/
 const CONNECT_PATH = /^\/connect\/[^/]+$/
 const AUTHORIZE_PATH = '/oauth/authorize'
 
-/* 侧边栏折叠态记在 localStorage（刷新保持），样式由 .app.sidebar-collapsed 的 CSS 控制。
+/* 侧边栏折叠态刷新保持（device-memory.ts），样式由 .app.sidebar-collapsed 的 CSS 控制。
  * 折叠后没有常驻展开按钮：指针入左缘热区（.sidebar-zone，折叠态才渲染）侧栏以浮层预览滑出，
  * 点浮层里头部按钮才钉住还原；键盘兜底 Ctrl/Cmd+\（折叠态内容不进 Tab 序列） */
 const SIDEBAR_COLLAPSED_KEY = 'ramet.sidebar.collapsed'
 
-/* 侧边栏宽度（桌面专属，拖拽自定义）：存 localStorage，经 --sidebar-w 变量喂给 .sidebar 与 .main 的左内边距；
+/* 侧边栏宽度（桌面专属，拖拽自定义）：刷新保持，经 --sidebar-w 变量喂给 .sidebar 与 .main 的左内边距；
  * 手机抽屉固定 260px（CSS 手机 media 里钉死），不读这个变量。 */
 const SIDEBAR_WIDTH_KEY = 'ramet.sidebar.width'
 const SIDEBAR_W_DEFAULT = 248
@@ -103,9 +104,14 @@ export function useAuth(): Auth {
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
+  const [user, setUserState] = useState<User | null>(null)
   const [setupNeeded, setSetupNeeded] = useState(false)
   const [probing, setProbing] = useState(true) // me 探测期：渲染加载态，防闪登录页
+  // 换人的唯一入口：界面状态的记忆先换到这个人名下，再渲染他的界面（组件挂载时就读记忆）
+  const setUser = useCallback((next: User | null) => {
+    setMemoryOwner(next?.id ?? null)
+    setUserState(next)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -284,18 +290,18 @@ function Shell({ user }: { user: User }) {
       if (idle) cancelIdleCallback(idle)
     }
   }, [])
-  // 折叠状态：桌面从 localStorage 播种（刷新保持）；手机端默认收起（侧栏是覆盖抽屉）
+  // 折叠状态：桌面刷新保持；手机端默认收起（侧栏是覆盖抽屉）
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => isTouchEditor() || localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1',
+    () => isTouchEditor() || recall(SIDEBAR_COLLAPSED_KEY) === '1',
   )
   useEffect(() => {
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0')
+    keep(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0')
   }, [sidebarCollapsed])
-  // 侧边栏宽度：桌面拖右缘手柄调整（localStorage 记忆）。拖动期间直接写 :root 变量、不走
+  // 侧边栏宽度：桌面拖右缘手柄调整（刷新保持）。拖动期间直接写 :root 变量、不走
   // React 渲染（拖拽每帧 setState 会重渲整棵树）；松手才提交 state 并落盘。变量放 :root
   // 而非 .app 内联样式：避免拖拽中的直接写被下一次任意 re-render 的样式协调冲回旧值。
   const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    const raw = Number(recall(SIDEBAR_WIDTH_KEY))
     return raw >= SIDEBAR_W_MIN && raw <= SIDEBAR_W_MAX ? clampSidebarW(raw) : SIDEBAR_W_DEFAULT
   })
   const [sidebarResizing, setSidebarResizing] = useState(false)
@@ -323,7 +329,7 @@ function Shell({ user }: { user: User }) {
       const w = clampSidebarW(startW + ev.clientX - startX)
       setSidebarResizing(false)
       setSidebarWidth(w)
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(w))
+      keep(SIDEBAR_WIDTH_KEY, String(w))
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -567,6 +573,10 @@ function Shell({ user }: { user: User }) {
     recordRecentPage(user.id, page.id)
   }, [location.pathname, pages, user.id])
 
+  // 打开的是首页：回到上次停的地址（只这一次：之后到首页是切空间、删了页，该看那个空间的页）
+  const [resume] = useState(() => ({ route: location.pathname === '/' ? lastRoute(user.id) : null }))
+  useEffect(() => rememberRoute(user.id, location.pathname), [user.id, location.pathname])
+
   // 打开了某个对话页 = 它在收件箱里「做完待你看」的回合看过了
   useEffect(() => {
     const m = location.pathname.match(/^\/page\/([\w-]+)$/)
@@ -656,6 +666,7 @@ function Shell({ user }: { user: User }) {
                 selectedSpaceId={selectedSpaceId}
                 userId={user.id}
                 hydrated={hydrated}
+                resume={resume}
               />
             }
           />
@@ -753,11 +764,14 @@ function Home({
   selectedSpaceId,
   userId,
   hydrated,
+  resume,
 }: {
   pages: Page[] | null
   spaces: Space[] | null
   selectedSpaceId: string | null
   userId: string
+  /** 这次打开网站要先回到的地址，用掉就清 */
+  resume: { route: string | null }
   /** 列表缓存已被首个 GET 校准。置位前播种数据只喂展示：不跳页、不自动建页，
    *  避免陈旧缓存触发建页或跳进已删页 */
   hydrated: boolean
@@ -780,6 +794,7 @@ function Home({
   const emptyForViewer = scoped !== null && scoped.length === 0 && space !== null
 
   useEffect(() => {
+    if (waitingSpaceQuery) resume.route = null // 点名要去某个空间，就不回上次的地址
     // 等就绪再动作：spaces 未到时目标空间还是 null，会跳错空间；hydrated 前播种列表
     // 未经服务端校准，跳页/建页决策不能吃陈旧缓存（跳进已删页、陈旧空空间误建页）
     if (
@@ -788,10 +803,17 @@ function Home({
       !spaces ||
       !targetSpaceId ||
       waitingSpaceQuery ||
-      navigating.current ||
-      emptyForViewer
+      navigating.current
     )
       return
+    const back = resume.route
+    resume.route = null
+    const backId = back?.match(/^\/page\/([\w-]+)$/)?.[1]
+    if (back && (!backId || pages.some((p) => p.id === backId))) {
+      navigating.current = true
+      return navigate(back, { replace: true })
+    }
+    if (emptyForViewer) return
     navigating.current = true
     // 空空间不建页：保持空提示，跳页由用户在侧栏空态/页面树 ＋ 显式发起
     const target = landingPage(pages, targetSpaceId, userId)
@@ -806,6 +828,7 @@ function Home({
     emptyForViewer,
     navigate,
     userId,
+    resume,
   ])
 
   if (emptyForViewer) return <div className="loading">{COPY.side.noPages}</div>

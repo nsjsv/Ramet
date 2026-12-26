@@ -7,19 +7,14 @@
 import { useState } from 'react'
 import type { FavoriteView, Page } from './api'
 import { COPY } from './copy'
+import { keep, recall } from './device-memory'
 import { toggleFavorite, useFavorites } from './favorites-store'
 import { Icon, type IconName } from './icons'
 import { PageIcon } from './PageIcon'
 
 const OPEN_KEY = 'ramet.favorites.open'
 
-function readOpen(): boolean {
-  try {
-    return localStorage.getItem(OPEN_KEY) !== '0'
-  } catch {
-    return true
-  }
-}
+const readOpen = (): boolean => recall(OPEN_KEY) !== '0'
 
 /** 块的小图标：按块类型给个意会的形状 */
 function blockIcon(type: string): IconName {
@@ -78,16 +73,12 @@ export default function FavoritesList({
   // 只列当前空间的；占位（刚点收藏、服务端还没回，spaceId 未知）不进列表
   const shown = list.filter((f) => !f.id.startsWith('pending:') && f.spaceId === spaceId)
   // 没有收藏就整栏不显示（还没加载完也一样）。隐藏条件只看内容、不掺折叠态：有收藏时标题行恒在，
-  // 折叠只收起内容，否则折叠态存在 localStorage 里，整块卸载会让人再也展开不了
+  // 折叠只收起内容，否则折叠态是跨刷新记着的，整块卸载会让人再也展开不了
   if (shown.length === 0) return null
   const toggle = (): void => {
     setOpen(!open)
     setToggled(true)
-    try {
-      localStorage.setItem(OPEN_KEY, open ? '0' : '1')
-    } catch {
-      /* 记不住展开状态不碍事 */
-    }
+    keep(OPEN_KEY, open ? '0' : '1')
   }
   return (
     <section className="fav-board">

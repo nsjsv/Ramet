@@ -27,6 +27,7 @@ import { autoTag, buildNoticeCard, isNotice } from './task-notice'
 import { quietDecorations } from './quiet-fold'
 import { clearCarried, imageMark, peekCarried, registerComposer } from './composer-bridge'
 import { useRemember } from '../memory/use-remember'
+import { keepUnsent, unsent } from '../unsent'
 import { RunErrorBar, agentCommandsFor, appendUserMessage, runAgent, sendAgentMessage, setAgentRunError, setPageTools, type AgentState } from './agent-bar'
 import { ContextRing, contextFor, repliesOf } from './context-ring'
 import { AttachTray, useAttachments } from './composer-attach'
@@ -437,16 +438,23 @@ export default function ChatView({
   const navigate = useNavigate()
   const navigateRef = useRef(navigate)
   navigateRef.current = navigate
-  // 初始值是从文档模式带过来的草稿（composer-bridge：切换时没发出去的输入跟着走）
-  const [input, setInput] = useState(() => peekCarried(pageId))
+  // 初始值是上次没发出去的字，后面接上别处带过来的（composer-bridge：文档模式的草稿、唤起 Genet 时选中的那段）
+  const [input, setInput] = useState(() => [unsent(`chat:${pageId}`).trimEnd(), peekCarried(pageId)].filter(Boolean).join(' '))
   const inputText = useRef(input)
-  useEffect(() => {
-    inputText.current = input
-  }, [input])
+  /** 框里的字变了：没发出去的一直记着，清空（发出去、被取走）就忘掉。当场写，不等渲染：取走之后这里可能马上就卸了 */
+  const noteInput = useCallback(
+    (text: string) => {
+      inputText.current = text
+      setInput(text)
+      keepUnsent(`chat:${pageId}`, text)
+    },
+    [pageId],
+  )
   useEffect(() => {
     // 首次渲染之后才带来的也接住：右下角浮窗走到这页时收起，在 layout effect 里带字，晚于上面读初始值，不接就在这里被清掉
     const late = peekCarried(pageId)
     clearCarried(pageId) // 已经落进输入框
+    keepUnsent(`chat:${pageId}`, inputText.current) // 带过来的字原处已经没有了，从这里起归这个框记
     if (late && late !== inputText.current) setComposerText(late)
   }, [pageId])
   // 空对话提示：聊天模式中间是只读气泡区，空页面一片空白，需要给出下一步动作
@@ -534,11 +542,13 @@ export default function ChatView({
   }, [getDoc, getEditor, tick, readOnly, pageMeta, syncTasks])
 
   /** 整框换成这段记号文字（框里升成 chip）；输入框还没建好时先记下，建好时灌进去 */
-  const setComposerText = useCallback((text: string) => {
-    inputText.current = text
-    setInput(text)
-    composerRef.current?.setText(text)
-  }, [])
+  const setComposerText = useCallback(
+    (text: string) => {
+      noteInput(text)
+      composerRef.current?.setText(text)
+    },
+    [noteInput],
+  )
 
   // 输入框登记给桥：气泡的「引用」往里放记号，切回文档时取走没发出去的字
   useEffect(() => {
@@ -760,8 +770,7 @@ export default function ChatView({
                 placeholder={placeholder}
                 onChange={(text, typed) => {
                   const changed = text !== inputText.current
-                  inputText.current = text
-                  setInput(text)
+                  if (changed) noteInput(text)
                   // 只挪光标只会延续或结束会话，挪回旧的 `@` 后面不重开（typed 由输入框判定）
                   syncMention(typed)
                   if (changed) setMentionActive(0)

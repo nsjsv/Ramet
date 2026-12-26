@@ -11,6 +11,7 @@ import HistoryDrawer from '../HistoryDrawer'
 import { PageIconHeader } from '../PageIcon'
 import { cursorIdentity } from '../identity'
 import { refreshEditMarks } from '../edit-marks-store'
+import { useHistoryDrawer } from '../page-drawer'
 import { startTitleSession } from '../editor/title-session'
 import { useScrollAnchor, type ScrollTarget } from '../editor/read-position'
 import { openCollection, type CollectionHandle } from './collection-store'
@@ -36,7 +37,7 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
   const titleRef = useRef<HTMLDivElement>(null)
   const titleViewRef = useRef<EditorView | null>(null)
   const [handle, setHandle] = useState<CollectionHandle | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useHistoryDrawer(id)
   // 标题会话经 ref 读最新的页面列表与上树回调（同 EditorPage：它们变了不能重建连接）
   const pagesRef = useRef(pages)
   useEffect(() => {
@@ -50,7 +51,6 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
 
   useEffect(() => {
     if (!id) return
-    setHistoryOpen(false)
     void refreshEditMarks(id) // 顶栏「X分钟前编辑」
   }, [id])
 
@@ -83,7 +83,7 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
     }
   }, [id, username, readOnly, onChanged])
 
-  // 后退 / 前进回到原位：与文档页同一套记录（editor/read-position.ts），锚是视口顶上那一行；
+  // 回到上次看到的地方：与文档页同一套记录（editor/read-position.ts），锚是视口顶上那一行（看板与画廊是那张卡片）；
   // 锚行还没加载（离开前往下翻过几页）就请表格续取，直到对上或用户自己动
   const surfaceRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<(() => void) | null>(null)
@@ -94,11 +94,12 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
     pageId: id,
     rootRef: surfaceRef,
     targets: () => {
-      const root = surfaceRef.current
-      if (!root?.querySelector('[data-row-id]')) return null // 行还没画出来：不记，也不清掉已记的
-      return [...root.querySelectorAll<HTMLElement>('[data-row-id]')].map((el): ScrollTarget => ({ id: el.dataset.rowId ?? '', el }))
+      const rows = [...(surfaceRef.current?.querySelectorAll<HTMLElement>('[data-row-id], [data-card]') ?? [])]
+      if (rows.length === 0) return null // 行还没画出来：不记，也不清掉已记的
+      return rows.map((el): ScrollTarget => ({ id: el.dataset.rowId ?? el.dataset.card ?? '', el }))
     },
-    locate: (rowId) => surfaceRef.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(rowId)}"]`) ?? null,
+    locate: (rowId) =>
+      surfaceRef.current?.querySelector<HTMLElement>(`:is([data-row-id="${CSS.escape(rowId)}"], [data-card="${CSS.escape(rowId)}"])`) ?? null,
     tick: 0,
     enabled: true,
     skip: false,

@@ -10,7 +10,7 @@ import { Icon } from '../icons'
 import { commentRange } from './comment-anchor'
 import CommentThread, { DraftComposer, type CommentCtx } from './CommentThread'
 import type { Thread } from './comments-api'
-import { closePopover, type Popover } from './comments-store'
+import { closePopover, discardNewComment, type Popover } from './comments-store'
 import { useDismiss } from './use-dismiss'
 
 const C = COPY.comments
@@ -75,7 +75,7 @@ export default function CommentPopover({ popover, threads, getView, ctx }: Props
     >
       <div className="cm-pop-head">
         <div className="cm-quote">{anchor.text}</div>
-        <button type="button" className="vh-close" aria-label={C.cancel} onClick={closePopover}>
+        <button type="button" className="vh-close" aria-label={C.cancel} onClick={thread ? closePopover : discardNewComment}>
           <Icon name="x" size={14} />
         </button>
       </div>

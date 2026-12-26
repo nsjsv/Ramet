@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useMatch, useNavigate } from 'react-router-dom'
 import type { Page } from '../api'
 import { COPY } from '../copy'
+import { keep, recall } from '../device-memory'
 import { Icon } from '../icons'
 import { useAgentEvents } from '../editor/agent-bar'
 import { carryToChat, focusComposer, takeComposerText } from '../editor/composer-bridge'
@@ -20,6 +21,8 @@ import { positionMark } from './position'
 const C = COPY.assistant
 /** 输入框要等 Genet 页的编辑器起来才建，最多等这么多帧去聚焦它（约 3 秒） */
 const FOCUS_FRAMES = 180
+
+const OPEN_KEY = 'ramet.assistant.open'
 
 type Win = { pageId: string | null; error: string | null }
 
@@ -36,6 +39,7 @@ export default function AssistantDock({ pages, username, onPagesChanged }: { pag
   const [win, setWin] = useState<Win | null>(null)
   // 每次打开记一个号：关掉之后才回来的 POST 结果不该再打开窗口、也不该把预放的 chip 留给下一次
   const seq = useRef(0)
+  const grabFocus = useRef(false)
   const shell = useProjectShell()
   const projectTarget = useProjectTarget(routeId)
   const projectOn = shell.open && projectTarget !== null
@@ -45,6 +49,7 @@ export default function AssistantDock({ pages, username, onPagesChanged }: { pag
   const close = (): void => {
     seq.current++
     setWin(null)
+    keep(OPEN_KEY, null)
   }
 
   // 消息默认关于眼前这一页：跟着路由走（窗口开着换了页，之后发的就关于新的那页），记在每条消息的 ctx 上，不进输入框。
@@ -63,9 +68,14 @@ export default function AssistantDock({ pages, username, onPagesChanged }: { pag
   }
 
   const summon = (): void => {
-    const n = ++seq.current
+    grabFocus.current = true
     // 唤起这一刻正文里选中的字（之后用户在窗口里打字，正文的选区不再是「当前位置」）
-    const mark = routeId ? positionMark(routeId, pageView(routeId)) : ''
+    open(routeId ? positionMark(routeId, pageView(routeId)) : '')
+  }
+
+  const open = (mark: string): void => {
+    const n = ++seq.current
+    keep(OPEN_KEY, '1')
     setWin({ pageId: null, error: null })
     assistantApi.page().then(
       (pageId) => {
@@ -105,14 +115,19 @@ export default function AssistantDock({ pages, username, onPagesChanged }: { pag
     close()
   }, [onAssistant])
 
+  // 上次离开时开着的：回来照样开着，但不抢焦点（不是用户这会儿点的）
+  useEffect(() => {
+    if (!onAssistant && recall(OPEN_KEY)) open('')
+  }, [])
+
   // 窗口一出来就把焦点放进来（Esc 才关得掉）；对话建好后再放进输入框（输入框要等编辑器的 schema，晚几帧才有）
   const winRef = useRef<HTMLElement>(null)
   const shown = win !== null
   useEffect(() => {
-    if (shown) winRef.current?.focus({ preventScroll: true })
+    if (shown && grabFocus.current) winRef.current?.focus({ preventScroll: true })
   }, [shown])
   useEffect(() => {
-    if (!openPageId) return
+    if (!openPageId || !grabFocus.current) return
     let frames = 0
     let raf = 0
     const tick = (): void => {

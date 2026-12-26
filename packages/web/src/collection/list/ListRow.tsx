@@ -2,7 +2,7 @@
 // 可编辑时点标题文字 = 就地改名，点属性 = 就地改值，点别处打开行页面（item-fields.tsx，同看板卡片）；聚焦按 Enter 也打开。只读时点哪都是打开。
 // 行首手柄：点开行菜单，无排序时拖动排序（拖放状态由 ListView 管，这里只报起止）；勾选框悬停才出现（已勾的常显），
 // ⌘ / Ctrl 点行切换、Shift 点连选，优先于编辑。刚新建的行，标题就地输入。
-// 行用 data-row-id（同表格）：整页集合「后退回到原位置」按它锚定，框选也认它。
+// 行用 data-row-id（同表格）：整页集合「回到上次看到的地方」按它锚定，框选也认它。
 import type * as Y from 'yjs'
 import type { CollectionProp, CollectionRow, PropValue } from '@ramet/shared/collection-model'
 import { COPY } from '../../copy'

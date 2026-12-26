@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { keep, memoryKey, onMemoryOwner, recall } from '../device-memory'
 
 /* ---------- 对话附件的摆法（全局记忆，设置弹窗「编辑」分页） ----------
  * 图片 / 文件引用 / 块引用在对话输入框和已发气泡里怎么摆：
@@ -14,15 +15,7 @@ function parse(raw: string | null): AttachLayout {
   return raw === 'tray' ? 'tray' : 'inline'
 }
 
-function readStored(): AttachLayout {
-  try {
-    return parse(localStorage.getItem(KEY))
-  } catch {
-    return 'inline' // 隐私模式 / quota 时按默认
-  }
-}
-
-let current: AttachLayout = readStored()
+let current: AttachLayout = parse(recall(KEY))
 const listeners = new Set<() => void>()
 
 function update(next: AttachLayout): void {
@@ -31,9 +24,11 @@ function update(next: AttachLayout): void {
   listeners.forEach((l) => l())
 }
 
+onMemoryOwner(() => update(parse(recall(KEY))))
+
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
-    if (e.key === KEY) update(parse(e.newValue))
+    if (e.key === memoryKey(KEY)) update(parse(e.newValue))
   })
 }
 
@@ -42,11 +37,7 @@ export function attachLayout(): AttachLayout {
 }
 
 export function setAttachLayout(next: AttachLayout): void {
-  try {
-    localStorage.setItem(KEY, next)
-  } catch {
-    // 隐私模式 quota：丢的只是偏好记忆，本次照样切
-  }
+  keep(KEY, next)
   update(next)
 }
 

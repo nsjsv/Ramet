@@ -15,6 +15,7 @@ import type { Node as PMNode } from '@milkdown/kit/prose/model'
 import type { EditorView, NodeViewConstructor } from '@milkdown/kit/prose/view'
 import { api } from '../api'
 import { COPY } from '../copy'
+import { keep, recall } from '../device-memory'
 import { trackBleed } from '../editor/bleed'
 import { blockAttrs, collectionInlineSchema, collectionLinkSchema, type CollectionBlockAttrs } from '../editor/collection-block'
 import { writeTitleFragment } from '../editor/title-fragment'
@@ -55,26 +56,17 @@ export function markCreated(cid: string, ok: boolean): void {
   bump()
 }
 
-// 块里当前看的视图：个人偏好，按块 id 记在 localStorage，同一集合的多个块各记各的
+// 块里当前看的视图：个人偏好，按块 id 记在本机，同一集合的多个块各记各的
 
 const blockViewKey = (blockId: string): string => `ramet.collection.block-view.${blockId}`
 
 function readBlockView(blockId: string): string | null {
-  if (!blockId) return null
-  try {
-    return localStorage.getItem(blockViewKey(blockId))
-  } catch {
-    return null
-  }
+  return blockId ? recall(blockViewKey(blockId)) : null
 }
 
 function writeBlockView(blockId: string, viewId: string): void {
   if (!blockId) return // 刚插的块还没补上 id：只在本次切换里生效
-  try {
-    localStorage.setItem(blockViewKey(blockId), viewId)
-  } catch (err) {
-    console.error(err) // 隐私模式 / 配额满：只是不记住，不影响切换
-  }
+  keep(blockViewKey(blockId), viewId)
 }
 
 export type BlockOpts = {

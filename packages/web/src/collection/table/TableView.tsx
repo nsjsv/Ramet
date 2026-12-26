@@ -19,6 +19,7 @@ import { rowValue, TITLE_PROP_ID, type CollectionProp, type CollectionRow, type 
 import { COPY } from '../../copy'
 import { Icon } from '../../icons'
 import { flip } from '../../motion'
+import { useKeptScroll } from '../../kept-scroll'
 import { usePersistentSet } from '../../tree-state'
 import { OptionChip } from '../cells/CellView'
 import BulkBar from '../BulkBar'
@@ -80,6 +81,7 @@ export default function TableView({ handle, schema, view, readOnly, spaceId, onO
   const dragRow = useRef<{ id: string; section: string | null } | null>(null)
   const tableRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(wrapRef, view.id, 'scrollLeft')
   const sentinel = useRef<HTMLDivElement>(null)
   /** 正在拖宽的列：渲染也按它算模板，拖动中别的更新进来时列宽不跳回去 */
   const resizing = useRef<{ id: string; width: number } | null>(null)
