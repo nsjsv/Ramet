@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { STATUS_GROUPS } from '@ramet/shared/collection-model'
 import { extractTitle, setDocTitle } from './collab.js'
-import { initDb } from './db.js'
+import { migrateAgain } from './test-helpers.js'
 import {
   addProp,
   call,
@@ -45,8 +45,8 @@ async function pageRow(id: string) {
 
 describe('建集合', () => {
   test('kind 约束接受 collection；重复启动幂等（约束只有一条且含 collection）', async () => {
-    await initDb(pool)
-    await initDb(pool)
+    await migrateAgain(pool)
+    await migrateAgain(pool)
     const { rows } = await pool.query<{ def: string }>(
       "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'pages_kind_known'",
     )

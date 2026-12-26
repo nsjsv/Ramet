@@ -216,7 +216,7 @@ async function runOne(promptId, message, images) {
     s.cancelled = false
     if (OMP && message.includes('调宿主工具:')) {
       const name = message.match(/调宿主工具:(\S+)/)?.[1] ?? ''
-      const res = await hostCall(name, { text: 'hello' })
+      const res = await hostCall(name, { pageId: 'hello' })
       turn.io.say(`host:${res.isError ? 'error:' : ''}${(res.result?.content ?? []).map((c) => c.text ?? '').join('')}\n`)
       r = { stop: 'end_turn' }
     } else if (OMP && message.includes('报工具')) {

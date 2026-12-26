@@ -11,6 +11,7 @@ import { createConnector, type CreatedConnector } from './agents/connectors.js'
 import type { ConnectorAgentInfo } from './agents/protocol.js'
 import { writeConnectorConfig } from './connector/access.js'
 import { cloudOrigin } from './connector/pair.js'
+import { initDb } from './db.js'
 
 const DEADLOCK_RETRIES = 5
 const RETRY_DELAY_MS = 100
@@ -83,9 +84,19 @@ export async function truncateAll(pool: Pool): Promise<void> {
     [...edges.map((e) => ({ child: strip(e.child), parent: strip(e.parent) })), ...LOGICAL_EDGES],
   )
   const names = ordered.map((t) => `"${t}"`).join(', ')
+  await retryDeadlock(() => pool.query(`TRUNCATE ${names} RESTART IDENTITY CASCADE`))
+}
+
+/** 用例中途再跑一遍建表与迁移。线上迁移在开始服务之前跑，测试里服务已经开着：
+ *  上一个用例留下的存盘还在写，和改表结构互等就会死锁 */
+export async function migrateAgain(pool: Pool): Promise<void> {
+  await retryDeadlock(() => initDb(pool))
+}
+
+async function retryDeadlock(run: () => Promise<unknown>): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await pool.query(`TRUNCATE ${names} RESTART IDENTITY CASCADE`)
+      await run()
       return
     } catch (err) {
       if (attempt >= DEADLOCK_RETRIES || !isDeadlock(err)) throw err

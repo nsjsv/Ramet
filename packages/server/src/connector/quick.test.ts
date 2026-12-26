@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from 'vitest'
 import type { DriverBase } from '../agents/drivers/base.js'
 import { createAdapter } from '../agents/drivers/create.js'
 import type { ConnMsg } from '../agents/protocol.js'
-import { QUICK_MAX_TOTAL, QuickRunner } from './quick.js'
+import { QUICK_MAX_TOTAL, QuickRunner, type QuickDeps } from './quick.js'
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../agents/fake/claude.mjs', import.meta.url))
 
@@ -20,6 +20,8 @@ type Fixture = {
   frames: ConnMsg[]
   logs: string[]
   runner: QuickRunner
+  /** runner 每次开跑时读它：测超时的用例第一次之后放开 */
+  deps: QuickDeps
   /** 发一个 quick 帧，等它的 res / err；返回增量文本拼接与终结帧 */
   ask: (prompt: string, opts?: { rid?: string; actor?: string }) => Promise<{ text: string; end: ConnMsg }>
   wait: (rid: string) => Promise<ConnMsg>
@@ -43,13 +45,14 @@ function setup(opts: { id?: string; env?: Record<string, string>; timeoutMs?: nu
   )
   const frames: ConnMsg[] = []
   const logs: string[] = []
-  const runner = new QuickRunner({
+  const deps: QuickDeps = {
     adapter: () => agent,
     send: (m) => frames.push(m),
     log: (l) => logs.push(l),
     tmpRoot: root,
     ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-  })
+  }
+  const runner = new QuickRunner(deps)
   let n = 0
   const wait = async (rid: string): Promise<ConnMsg> => {
     const deadline = Date.now() + 15_000
@@ -68,6 +71,7 @@ function setup(opts: { id?: string; env?: Record<string, string>; timeoutMs?: nu
     frames,
     logs,
     runner,
+    deps,
     wait,
     start,
     ask: async (prompt, o = {}) => {
@@ -178,6 +182,8 @@ describe('名额与超时', () => {
     expect(end).toMatchObject({ t: 'err', message: expect.stringContaining('超时') })
     expect(leftovers(f)).toEqual([])
     expect(f.runner.active).toBe(0)
+    // 后一次照常计时：机器忙的时候光是起会话就不止这么点时间
+    delete f.deps.timeoutMs
     const again = await f.ask('再来一次')
     expect(again.end.t).toBe('res')
   })

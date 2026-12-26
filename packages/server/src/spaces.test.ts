@@ -10,7 +10,7 @@ import * as Y from 'yjs'
 import { closePool, getPool, initDb } from './db.js'
 import { startServer } from './index.js'
 import { hashPassword, SESSION_COOKIE } from './auth.js'
-import { truncateAll } from './test-helpers.js'
+import { migrateAgain, truncateAll } from './test-helpers.js'
 
 // 测试必须显式指向测试库(如 ramet_test),防止误写开发库
 if (!process.env.DATABASE_URL) {
@@ -231,7 +231,7 @@ function sendSyncStep1(ws: WebSocket, docName: string): void {
 test('建空间 201 + owner 成员行 + 列表可见;非法名 400;admin 列表同样只含自己参与的空间', async () => {
   const aliceId = await insertUser('alice', 'pw-a')
   await insertUser('root', 'pw-root', 'admin')
-  await initDb(pool) // 迁移:给已有用户补个人空间
+  await migrateAgain(pool) // 迁移:给已有用户补个人空间
   const { alice, root: admin } = await loginAll(['alice', 'pw-a'], ['root', 'pw-root'])
 
   expect((await fetch(`${base}/api/spaces`)).status).toBe(401)
@@ -547,7 +547,7 @@ test('迁移:补建个人空间;有主无空间的页迁入;孤儿页不动;重�
   const orphanId = crypto.randomUUID()
   await pool.query('INSERT INTO pages (id) VALUES ($1)', [orphanId])
 
-  await initDb(pool)
+  await migrateAgain(pool)
 
   const personal = await personalSpaceId(uid)
   expect(personal).toBeTruthy()
@@ -563,7 +563,7 @@ test('迁移:补建个人空间;有主无空间的页迁入;孤儿页不动;重�
   expect(orphan.rows[0]!.owner_id).toBeNull()
 
   // 幂等,再跑一遍不重复建
-  await initDb(pool)
+  await migrateAgain(pool)
   const count = await pool.query('SELECT COUNT(*)::int AS n FROM spaces WHERE owner_id = $1 AND is_personal', [uid])
   expect(count.rows[0]!.n).toBe(1)
 })
@@ -571,14 +571,14 @@ test('迁移:补建个人空间;有主无空间的页迁入;孤儿页不动;重�
 test('迁移 LIMIT 1:一人挂两个 is_personal 空间(存量库里可能有的状态)时 initDb 不炸,页面落到其中一个', async () => {
   const adminId = await insertUser('root2', 'pw', 'admin')
   const victimId = await insertUser('victim2', 'pw')
-  await initDb(pool) // 两人各得一个个人空间
+  await migrateAgain(pool) // 两人各得一个个人空间
   // 模拟删号转移:受害者的个人空间连 is_personal 一起过户给 admin
   await pool.query('UPDATE spaces SET owner_id = $1 WHERE owner_id = $2', [adminId, victimId])
   const pageId = crypto.randomUUID()
   await pool.query('INSERT INTO pages (id, owner_id) VALUES ($1, $2)', [pageId, adminId])
 
   // 没有 ORDER BY + LIMIT 1 时,迁移第 3 步的子查询遇到双 is_personal 空间会多行报错,直接炸 initDb
-  await expect(initDb(pool)).resolves.toBeUndefined()
+  await expect(migrateAgain(pool)).resolves.toBeUndefined()
 
   const moved = await pool.query<{ space_id: string | null }>('SELECT space_id FROM pages WHERE id = $1', [pageId])
   const personals = await pool.query<{ id: string }>(

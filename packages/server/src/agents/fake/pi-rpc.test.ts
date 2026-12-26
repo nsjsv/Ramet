@@ -246,7 +246,7 @@ test('omp 宿主工具：set_host_tools 后调用往返；v2 下超大帧拆块�
     toolNames: ['read_page'],
   })
   expect((await turn('报工具')).text).toBe('tools:read_page\n')
-  box.host = async (call) => ({ content: [{ type: 'text', text: `${call.toolName}:${String(call.arguments.text)}` }] })
+  box.host = async (call) => ({ content: [{ type: 'text', text: `${call.toolName}:${String(call.arguments.pageId)}` }] })
   expect((await turn('调宿主工具:read_page')).text).toBe('host:read_page:hello\n')
   const long = '长'.repeat(500)
   expect((await turn(`回显提示词 ${long}`)).text).toContain(long)

@@ -5,7 +5,7 @@ import * as Y from 'yjs'
 import { closePool, getPool, initDb } from './db.js'
 import { startServer } from './index.js'
 import { hashPassword, SESSION_COOKIE } from './auth.js'
-import { truncateAll } from './test-helpers.js'
+import { migrateAgain, truncateAll } from './test-helpers.js'
 
 // 测试必须显式指向测试库（如 ramet_test），防止误写开发库
 if (!process.env.DATABASE_URL) {
@@ -171,8 +171,8 @@ test('会话:库里不存令牌本身;满 30 天服务端就不认,不管浏览�
 
   await pool.query('UPDATE sessions SET token = $1', [token])
   expect(await me()).toBe(401)
-  await initDb(pool)
-  await initDb(pool)
+  await migrateAgain(pool)
+  await migrateAgain(pool)
   expect(await me()).toBe(200)
 
   await pool.query("UPDATE sessions SET created_at = (now() - interval '29 days')::text")
@@ -809,8 +809,8 @@ test('setup 并发:同时打多个请求,只建一个 admin,其余 403', async (
 })
 
 test('initDb 幂等:重复执行不炸、不重复建结构', async () => {
-  await expect(initDb(pool)).resolves.toBeUndefined()
-  await expect(initDb(pool)).resolves.toBeUndefined()
+  await expect(migrateAgain(pool)).resolves.toBeUndefined()
+  await expect(migrateAgain(pool)).resolves.toBeUndefined()
   const cols = await pool.query<{ column_name: string }>(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'pages' AND column_name = 'owner_id'",
   )
