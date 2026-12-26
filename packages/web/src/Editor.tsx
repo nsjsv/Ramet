@@ -14,7 +14,6 @@ import { focusBlockById } from './editor/block-id'
 import { focusTextAnchor, textParam } from './editor/text-anchor'
 import { usePrepareAgent } from './editor/agent-controls'
 import { onViewToggleRequest, readViewMode, writeViewMode } from './view-mode'
-import { recordRecentPage } from './recent-pages'
 import TopBar from './TopBar'
 import { PageIconHeader } from './PageIcon'
 import { addRandomCover, PageCover } from './PageCover'
@@ -272,7 +271,6 @@ export default function EditorPage({
   useEffect(() => {
     setHistoryOpen(false)
     resetFind() // 查找浮条跨页无意义（命中清单是本页文档的），换页即关
-    if (id) recordRecentPage(id) // `@` 大菜单的「最近」分组（本机记录；过程页 / skill 页在候选里自然被滤掉）
   }, [id])
 
   // page_ref（与集合块的集合名快照）的标题 / 图标跟随改名与换图标：树上双击改名、子页标题输入、

@@ -26,7 +26,7 @@ export function mentionSources(pages: readonly Page[] | null, agents: readonly A
     agents,
     skills: spaceId ? (cachedSkills(spaceId) ?? []) : [],
     people: spaceId ? (spaceMembers(spaceId) ?? []).filter((p) => p.id !== me) : [],
-    recent: recentPageIds(),
+    recent: recentPageIds(me),
     currentPageId: pageId,
   }
 }

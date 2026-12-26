@@ -15,8 +15,9 @@ import { canWritePage, isGuestIn, isSharedToMe, noteSyncKey, useMyShares } from 
 import { Icon } from './icons'
 import { flip, motionMs } from './motion'
 import Login from './Login'
-import { pagesInPageTree } from '@ramet/shared/page-tree'
 import { api, setUnauthorizedHandler, type Page, type Space, type User } from './api'
+import { landingPage, lastSpaceId, rememberPage, rememberSpace } from './last-place'
+import { recordRecentPage } from './recent-pages'
 import { applyPageSync, bindPageSync, createPageSyncer, loadPagesCache, writePagesCache } from './page-sync'
 import { isTouchEditor } from './editor/block-touch'
 import ProjectDock, { preloadProjectPanel } from './project/ProjectDock'
@@ -61,23 +62,6 @@ const SIDEBAR_W_DEFAULT = 248
 const SIDEBAR_W_MIN = 180
 const SIDEBAR_W_MAX = 480
 const clampSidebarW = (w: number) => Math.min(SIDEBAR_W_MAX, Math.max(SIDEBAR_W_MIN, Math.round(w)))
-
-/* 刷新后恢复上次选中的空间而非个人空间；id 失效（退群 / 被删 / 换账号）沿用现有回落逻辑。 */
-const LAST_SPACE_KEY = 'ramet_last_space'
-
-/* 各空间上次打开的页面，切空间时自动回到那一页。单 key 存整个 map（{spaceId: pageId}），
- * 读时校验页面还在且仍属该空间（删页 / 换空间不清理也不出错），无需写时清理。 */
-const LAST_PAGE_KEY = 'ramet_last_page_map'
-
-function readLastPageMap(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(LAST_PAGE_KEY)
-    const parsed: unknown = raw ? JSON.parse(raw) : null
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
-  } catch {
-    return {}
-  }
-}
 
 /* 列表缓存（pages/spaces，按用户隔离）：刷新先秒出侧栏树（挂载时从 localStorage 播种），
  * 首个 GET 校准后置 hydrated。key 按 uid 分，同浏览器换账号互不可见对方缓存。 */
@@ -228,7 +212,7 @@ function Root() {
   if (CONNECT_PATH.test(location.pathname)) {
     return (
       <Routes>
-        <Route path="/connect/:code" element={<Lazy><ConnectMachine selectedSpaceId={localStorage.getItem(LAST_SPACE_KEY)} /></Lazy>} />
+        <Route path="/connect/:code" element={<Lazy><ConnectMachine selectedSpaceId={lastSpaceId(user.id)} /></Lazy>} />
       </Routes>
     )
   }
@@ -540,7 +524,7 @@ function Shell({ user }: { user: User }) {
     paramSeenAt.current = null
     // 恢复优先级：当前选中 > localStorage 上次空间 > 个人空间
     // last 在 effect 里取一次，updater 保持纯函数；写 effect 只在选中真正变化时写，二者不打架
-    const last = localStorage.getItem(LAST_SPACE_KEY)
+    const last = lastSpaceId(user.id)
     // 作为访客进得去的空间也能选。上次选的不在成员空间里（可能是访客空间）时，等「分享给我的」到了再定：
     // 先选一个再换，会被下面「切空间跳到那个空间上次的页」当成手动切换，把正在看的页跳走
     const known = (id: string | null): id is string => !!id && (spaces.some((s) => s.id === id) || shares.guestSpaces.some((g) => g.id === id))
@@ -550,12 +534,12 @@ function Shell({ user }: { user: User }) {
       if (last && !shares.loaded) return cur
       return (spaces.find((s) => s.is_personal) ?? spaces[0])?.id ?? null
     })
-  }, [spaces, searchParams, setSearchParams, shares])
+  }, [spaces, searchParams, setSearchParams, shares, user.id])
 
   // 记住上次选中空间，刷新后恢复
   useEffect(() => {
-    if (selectedSpaceId) localStorage.setItem(LAST_SPACE_KEY, selectedSpaceId)
-  }, [selectedSpaceId])
+    if (selectedSpaceId) rememberSpace(user.id, selectedSpaceId)
+  }, [selectedSpaceId, user.id])
 
   // 浏览器标签页标题：页面标题 | Ramet；非页面路由只显 Ramet。pages 变化即重算：
   // 标题输入时 patchPageTitle 乐观更新 pages，标签页当次输入即跟。
@@ -568,21 +552,15 @@ function Shell({ user }: { user: User }) {
     document.title = page ? `${emoji}${page.title.trim() || COPY.blankPage} | Ramet` : 'Ramet'
   }, [location.pathname, pages])
 
-  // 打开页面时记进各空间上次页面的 map。map 同值不重写，省一次 setItem
+  // 记住打开的页：这个空间上次看到哪（last-place.ts）与 `@` 大菜单的「最近」
   useEffect(() => {
     const m = location.pathname.match(/^\/page\/([\w-]+)$/)
     if (!m || !pages) return
     const page = pages.find((p) => p.id === m[1])
     if (!page?.space_id) return
-    const map = readLastPageMap()
-    if (map[page.space_id] === page.id) return
-    map[page.space_id] = page.id
-    try {
-      localStorage.setItem(LAST_PAGE_KEY, JSON.stringify(map))
-    } catch {
-      // quota 满/隐私模式：丢的只是「切空间回跳」记忆，不中断
-    }
-  }, [location.pathname, pages])
+    rememberPage(user.id, page.space_id, page.id)
+    recordRecentPage(user.id, page.id)
+  }, [location.pathname, pages, user.id])
 
   // 打开了某个对话页 = 它在收件箱里「做完待你看」的回合看过了
   useEffect(() => {
@@ -593,21 +571,19 @@ function Shell({ user }: { user: User }) {
     return openPage(id)
   }, [location.pathname])
 
-  // 切空间（仅用户手动切换：prev 非 null 且变化）时自动打开目标空间上次打开的页；
-  // 没有就跳 /，Home 落到第一页/空提示（空空间不自动建页）。初始恢复（prev=null）、
-  // 重复点击都不导航，不打断当前页面
+  // 切空间（仅用户手动切换：prev 非 null 且变化）时打开目标空间该看的那一页（last-place.ts）；
+  // 空空间跳 /，Home 给空提示（不自动建页）。初始恢复（prev=null）、重复点击都不导航，不打断当前页面
   const prevSpaceRef = useRef<string | null>(null)
   useEffect(() => {
     const prev = prevSpaceRef.current
     prevSpaceRef.current = selectedSpaceId
     if (!selectedSpaceId || prev === null || prev === selectedSpaceId) return
-    const last = readLastPageMap()[selectedSpaceId]
-    const hit = last ? pages?.find((p) => p.id === last && p.space_id === selectedSpaceId) : undefined
-    // 切换时本来就在首页就不再跳：首页（子组件，effect 先跑）这时已经跳去了新空间的第一页，再跳回 / 它就停在「加载中」。
+    // 切换时本来就在首页就不再跳：首页（子组件，effect 先跑）这时已经跳去了新空间该看的页，再跳回 / 它就停在「加载中」。
     // 看的是这次渲染时的路径（effect 跑的时候地址已经被首页改了）
-    if (hit) navigate(`/page/${hit.id}`)
-    else if (location.pathname !== '/') navigate('/')
-  }, [selectedSpaceId, pages, navigate])
+    if (location.pathname === '/') return
+    const target = landingPage(pages ?? [], selectedSpaceId, user.id)
+    navigate(target ? `/page/${target.id}` : '/')
+  }, [selectedSpaceId, pages, navigate, user.id])
 
   // 页面可写（项目面板改文件、工作台停止这一轮）：只读成员（viewer）不行（服务端也拦：viewer 403）
   const canWritePage = (pageId: string): boolean => {
@@ -673,7 +649,7 @@ function Shell({ user }: { user: User }) {
                 pages={pages}
                 spaces={spaces}
                 selectedSpaceId={selectedSpaceId}
-                onChanged={refresh}
+                userId={user.id}
                 hydrated={hydrated}
               />
             }
@@ -764,19 +740,19 @@ function PageRoute({
   )
 }
 
-/** 根路径：跳到所选空间的第一个页面；该空间没有页面就显示空提示，不自动建页
+/** 根路径：回到所选空间上次看的页，没有就是侧栏里的第一页（last-place.ts）；该空间没有页面就显示空提示，不自动建页
  *  （新空间默认没有页面和目录树，由用户显式建：侧栏空态「新建页面」或页面树 ＋）。 */
 function Home({
   pages,
   spaces,
   selectedSpaceId,
-  onChanged,
+  userId,
   hydrated,
 }: {
   pages: Page[] | null
   spaces: Space[] | null
   selectedSpaceId: string | null
-  onChanged: () => void
+  userId: string
   /** 列表缓存已被首个 GET 校准。置位前播种数据只喂展示：不跳页、不自动建页，
    *  避免陈旧缓存触发建页或跳进已删页 */
   hydrated: boolean
@@ -812,12 +788,10 @@ function Home({
     )
       return
     navigating.current = true
-    // 空空间不建页：保持空提示，跳页由用户在侧栏空态/页面树 ＋ 显式发起。
-    // 优先打开页面树里的页；只有目录树文档时才落到那些页（它们不在页面树里，但仍然是这个空间的页）
-    const inSpace = pages.filter((p) => p.space_id === targetSpaceId)
-    const first = pagesInPageTree(inSpace)[0] ?? inSpace[0]
-    if (!first) return
-    navigate(`/page/${first.id}`, { replace: true })
+    // 空空间不建页：保持空提示，跳页由用户在侧栏空态/页面树 ＋ 显式发起
+    const target = landingPage(pages, targetSpaceId, userId)
+    if (!target) return
+    navigate(`/page/${target.id}`, { replace: true })
   }, [
     hydrated,
     pages,
@@ -826,7 +800,7 @@ function Home({
     waitingSpaceQuery,
     emptyForViewer,
     navigate,
-    onChanged,
+    userId,
   ])
 
   if (emptyForViewer) return <div className="loading">{COPY.side.noPages}</div>

@@ -10,7 +10,6 @@ import TopBar from '../TopBar'
 import HistoryDrawer from '../HistoryDrawer'
 import { PageIconHeader } from '../PageIcon'
 import { cursorIdentity } from '../identity'
-import { recordRecentPage } from '../recent-pages'
 import { refreshEditMarks } from '../edit-marks-store'
 import { startTitleSession } from '../editor/title-session'
 import { useScrollAnchor, type ScrollTarget } from '../editor/read-position'
@@ -52,7 +51,6 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
   useEffect(() => {
     if (!id) return
     setHistoryOpen(false)
-    recordRecentPage(id) // `@` 大菜单的「最近」
     void refreshEditMarks(id) // 顶栏「X分钟前编辑」
   }, [id])
 
