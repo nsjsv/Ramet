@@ -89,8 +89,11 @@ test('立即发送 = 插队：停下当前这一轮后马上发', async () => {
   await queue(pageId, cookie, { agent: 'fake', kind: 'message', text: '先排的' })
   const { item } = (await (await queue(pageId, cookie, { agent: 'fake', kind: 'message', text: '插队的' })).json()) as { item: { id: string } }
   expect((await postJson(`/api/pages/${pageId}/queue/${item.id}/now`, cookie)).status).toBe(200)
-  await waitFor(() => docText(a).includes('>> 插队的'))
-  expect(docText(a)).not.toContain('>> 先排的')
+  // 插队的那一轮很快就跑完，先排的接着发：比的是谁先谁后，不是某一刻先排的在不在
+  await waitFor(() => docText(a).includes('>> 先排的'), 20_000)
+  const text = docText(a)
+  expect(text.indexOf('>> 插队的')).toBeGreaterThan(0)
+  expect(text.indexOf('>> 插队的')).toBeLessThan(text.indexOf('>> 先排的'))
   sse.stop()
   a.destroy()
 })

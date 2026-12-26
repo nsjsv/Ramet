@@ -10,7 +10,7 @@ import { insertConnection } from '../ai-connections.js'
 import { mintPageToken } from '../page-read.js'
 import { ASSISTANT_ID } from '../agents/assistant-agent.js'
 import { textOf } from '../updates.js'
-import { say, script as fakeModel } from '../agents/drivers/assistant/test-model.js'
+import { say, script as fakeModel, type GenetCall } from '../agents/drivers/assistant/test-model.js'
 import {
   answerPermission,
   assistantModel,
@@ -43,6 +43,8 @@ type World = {
   space: string
   doc: HocuspocusProvider
   sse: SSECollector
+  /** 假模型收到的每次请求 */
+  calls: GenetCall[]
   token: string
 }
 
@@ -69,7 +71,8 @@ async function world(): Promise<World> {
   const doc = await connectDoc(home, cookie)
   const sse = new SSECollector()
   await sse.start(home, cookie)
-  assistantModel.script = fakeModel(say('收到')).stream
+  const model = fakeModel(say('收到'))
+  assistantModel.script = model.stream
   return {
     alice: { id: aliceId, cookie },
     bob: { id: await userIdOf('bob'), cookie: bobCookie },
@@ -78,6 +81,7 @@ async function world(): Promise<World> {
     space: (await pool.query<{ space_id: string }>('SELECT space_id FROM pages WHERE id = $1', [pageId])).rows[0]!.space_id,
     doc,
     sse,
+    calls: model.calls,
     token: mintPageToken(aliceId, ASSISTANT_ID, { pageId: home, agentId: ASSISTANT_ID, canDispatch: true }),
   }
 }
@@ -209,6 +213,9 @@ describe('盯页面', () => {
     const tree = await watch(w, { page: w.page, quiet: 120 }, '盯整棵')
     const only = await watch(w, { page: w.page, subtree: false, quiet: 120 }, '只盯这页')
     const child = ((await (await postJson('/api/pages', w.bob.cookie, { space_id: w.space, parent_id: w.page })).json()) as { id: string }).id
+    // 根页的窗口先开，时钟走一点再写子页：两页同一刻开窗就分不出先后了
+    await waitFor(async () => (await windows(tree.id)).some((x) => x.page_id === w.page), 20_000)
+    triggerClock.at = t0 + 1
     const childDoc = await connectDoc(child, w.bob.cookie)
     write(childDoc, 'c-1', '子页的第一段')
     await waitFor(async () => (await windows(tree.id)).some((x) => x.page_id === child), 20_000)
@@ -219,7 +226,7 @@ describe('盯页面', () => {
     const bobDoc = await connectDoc(w.page, w.bob.cookie)
     write(bobDoc, 'r-1', '根页的改动')
     await waitFor(async () => (await edited(w.page, 'r-1')), 20_000)
-    expect(await nextAt(tree.id)).toBe(t0 + 120 * MIN)
+    expect(await nextAt(tree.id)).toBe(t0 + 1 + 120 * MIN)
 
     // 一直有人在改：最多攒 3 小时
     triggerClock.at = t0 + 100 * MIN
@@ -235,7 +242,10 @@ describe('盯页面', () => {
     expect(ev!.payload.page?.id).toBe(w.page)
     await waitFor(async () => (await events(only.id)).length === 1)
     expect((await events(only.id))[0]!.payload.text).toBe(['《无标题》 · bob', '· 新增：根页的改动', '· 新增：还在改'].join('\n'))
-    await settled(w.sse, 2)
+    // 两条通知前后脚到：可能一轮一条，也可能排着的那一轮把两条一起看了，所以看模型读到了什么，不数轮数
+    const read = (name: string) => w.calls.some((c) => JSON.stringify(c.messages).includes(`规则「${name}」`))
+    await waitFor(() => read('盯整棵') && read('只盯这页'), 20_000)
+    await waitFor(() => w.sse.events.findLast((e) => e.type === 'status')?.state === 'done')
     w.sse.stop()
     for (const p of [w.doc, childDoc, bobDoc]) p.destroy()
   }, 90_000)
