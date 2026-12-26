@@ -8,10 +8,10 @@ export type CodeLang = { id: string; label: string; aliases?: string[] }
 export const CODE_LANGS: CodeLang[] = [
   { id: '', label: '纯文本', aliases: ['text', 'plaintext', 'txt'] },
   { id: 'mermaid', label: 'Mermaid 图' },
-  { id: 'javascript', label: 'JavaScript', aliases: ['js', 'jsx', 'mjs', 'cjs'] },
-  { id: 'typescript', label: 'TypeScript', aliases: ['ts', 'tsx', 'mts'] },
+  { id: 'javascript', label: 'JavaScript', aliases: ['js', 'jsx', 'mjs', 'cjs', 'javascriptreact'] },
+  { id: 'typescript', label: 'TypeScript', aliases: ['ts', 'tsx', 'mts', 'typescriptreact'] },
   { id: 'python', label: 'Python', aliases: ['py'] },
-  { id: 'bash', label: 'Bash', aliases: ['sh', 'shell', 'zsh', 'console'] },
+  { id: 'bash', label: 'Bash', aliases: ['sh', 'shell', 'zsh', 'console', 'shellscript'] },
   { id: 'json', label: 'JSON', aliases: ['jsonc'] },
   { id: 'html', label: 'HTML', aliases: ['xml', 'svg', 'vue'] },
   { id: 'css', label: 'CSS' },

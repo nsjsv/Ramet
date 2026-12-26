@@ -13,6 +13,8 @@ import { pastedMarkdownLinks } from './collection-block'
 import { upgradeMentions } from './mention-upgrade'
 import { BLOCK_LINK_RE } from './block-link-paste'
 import { blankParagraphAt, offerLinkChoices } from './link-paste'
+import { pasteCodeAt } from './paste-code'
+import { pasteListsAt } from './paste-list'
 import { selfId } from '../people'
 
 // 逐行匹配常见 markdown 块语法（多行粘贴且命中才拦截，单行/普通文本走默认行为）
@@ -52,6 +54,11 @@ export function configPaste(ctx: Ctx) {
   ctx.update(editorViewOptionsCtx, (prev) => ({
       ...prev,
       handlePaste: (view: EditorView, event: ClipboardEvent): boolean => {
+        const code = event.clipboardData && view.editable ? pasteCodeAt(view.state, event.clipboardData) : null
+        if (code) {
+          view.dispatch(code.setMeta('uiEvent', 'paste').scrollIntoView())
+          return true
+        }
         const text = event.clipboardData?.getData('text/plain')
         if (!text || !looksLikeMarkdown(text)) {
           const url = text?.trim()
@@ -71,7 +78,7 @@ export function configPaste(ctx: Ctx) {
         // 单次 dispatch = 单条 Yjs 事务 = 单个撤销步；order 续号由 listNormalize 随后兜底
         // 集合记号（复制集合块时剪贴板里的纯文本）一律进成链接视图块：粘贴不产生新的所有者（collection-block.ts）
         const content = pastedMarkdownLinks(normalizeTopLevelLists(node), view.state.schema)
-        const tr = view.state.tr.replaceWith(from, to, content)
+        const tr = pasteListsAt(view.state, content) ?? view.state.tr.replaceWith(from, to, content)
         upgradeMentions(tr) // @[…](page:…) / @[…](agent:…) 原文 / 降级链接升回 chip
         view.dispatch(tr.setMeta('uiEvent', 'paste'))
         return true
@@ -204,12 +211,17 @@ function buildMarkdownInputRules(schema: Schema): InputRule[] {
   }
 
   if (bulletList && listItem) {
-    // "- [ ] " / "* [ ] " 整串兜底：与 wrappingInputRule 同款先删匹配文本再包 bullet_list
-    // （findWrapping 会顺带插入中间层 list_item），再照 gfm wrapInTaskListInputRule 给 list_item 打 checked
+    // "[] " / "[ ] " / "【】 "（中文标点下同一个键）/ "- [ ] " 整串：与 wrappingInputRule 同款先删匹配文本再包 bullet_list
+    // （findWrapping 会顺带插入中间层 list_item），再照 gfm wrapInTaskListInputRule 给 list_item 打 checked。
+    // 已经在条目开头的只打 checked，不再包一层
     rules.push(
-      new InputRule(/^[-*+] \[(?<checked>[ x])\]\s$/, (state, match, start, end) => {
+      new InputRule(/^(?:[-*+] )?[[【](?<checked>[ x]?)[\]】]\s$/, (state, match, start, end) => {
         const tr0 = state.tr.delete(start, end)
         const $start = tr0.doc.resolve(start)
+        if ($start.node(-1).type === listItem) {
+          if ($start.index(-1) !== 0) return null
+          return tr0.setNodeAttribute($start.before(-1), 'checked', match.groups?.checked === 'x')
+        }
         const range = $start.blockRange()
         const wrapping = range && findWrapping(range, bulletList)
         if (!range || !wrapping) return null

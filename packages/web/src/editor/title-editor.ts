@@ -25,9 +25,14 @@ export function createTitleView(
         ySyncPlugin(provider.document.getXmlFragment('title')),
         ...(provider.awareness ? [yCursorPlugin(provider.awareness)] : []),
         keymap({
-          // 标题不换行：Enter 把焦点与光标送进正文开头（onEnter 见组件内 focusBodyFromTitle，
+          // 标题不换行：Enter、最后一行按 ↓ 把焦点与光标送进正文开头（onEnter 见组件内 focusBodyFromTitle，
           // 正文编辑器异步 create() 还没建好时回调内部什么也不做，焦点留在标题）
           Enter: () => {
+            onEnter()
+            return true
+          },
+          ArrowDown: (_state, _dispatch, title) => {
+            if (!title?.endOfTextblock('down')) return false
             onEnter()
             return true
           },

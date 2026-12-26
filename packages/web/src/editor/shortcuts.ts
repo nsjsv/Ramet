@@ -158,7 +158,7 @@ export const SHORTCUT_GROUPS: Array<{ title: string; rows: ShortcutRow[] }> = [
   {
     title: '编辑',
     rows: [
-      { label: '撤销', keys: ['Mod-z'] },
+      { label: '撤销（刚自动变了格式时，先变回打的那几个字）', keys: ['Mod-z'] },
       { label: '重做', keys: ['Mod-Shift-z', 'Mod-y'] },
       { label: '全选（先选当前块，再按选全文）', keys: ['Mod-a'] },
       { label: '页内查找 / 替换', keys: ['Mod-f', 'Mod-h'] },
@@ -170,7 +170,7 @@ export const MARKDOWN_RULES: Array<{ input: string; label: string }> = [
   { input: '# ', label: '标题 1（## 标题 2、### 标题 3）' },
   { input: '- ', label: '无序列表' },
   { input: '1. ', label: '有序列表' },
-  { input: '[ ] ', label: '待办' },
+  { input: '[] ', label: '待办（[ ] 也行）' },
   { input: '> ', label: '引用' },
   { input: '>> ', label: '给 AI 的消息' },
   { input: '```', label: '代码块（``` 后可接语言名）' },

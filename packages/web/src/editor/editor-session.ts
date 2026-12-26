@@ -6,6 +6,7 @@ import { gfm } from '@milkdown/kit/preset/gfm'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { collab, collabServiceCtx } from '@milkdown/plugin-collab'
 import { undo, redo } from 'y-prosemirror'
+import { chainCommands } from '@milkdown/kit/prose/commands'
 import { $prose } from '@milkdown/kit/utils'
 import { keymap } from '@milkdown/kit/prose/keymap'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
@@ -42,6 +43,7 @@ import { bookmarkSchema, bookmarkView } from './bookmark'
 import { linkMentionSchema, linkMentionView } from './link-mention'
 import { mathBlockInputRule, mathBlockSchema, mathInlineInputRule, mathInlineSchema } from './math'
 import { mathBlockView, mathInlineView } from './math-view'
+import { edgeArrows } from './edge-arrows'
 import { blockSelectKeys, editingKeys } from './editing-keys'
 import { shortcutKeys } from './shortcuts'
 import { linkHover } from './link-hover'
@@ -70,6 +72,7 @@ import { docSendView } from './doc-send'
 import { bindPageView } from './page-views'
 import { headingInputRule } from './heading-level'
 import { sourceWatch } from './source-sync'
+import { formatUndoPlugin, undoFormat } from './format-undo'
 import { listEnterKeymap, listNormalize } from './list-blocks'
 import { tableTabKeymap } from './table-nav'
 import { findPlugin } from './find'
@@ -96,9 +99,10 @@ import { pageDbName } from '../local-dbs'
 
 // collab 插件内含 yUndoPlugin（Yjs UndoManager），这里只补快捷键绑定。
 
+const formatUndo = $prose(() => formatUndoPlugin())
 const undoRedo = $prose(() =>
   keymap({
-    'Mod-z': undo,
+    'Mod-z': chainCommands(undoFormat, undo),
     'Mod-y': redo,
     'Mod-Shift-z': redo,
   }),
@@ -323,6 +327,7 @@ export function startEditorSession(deps: EditorSessionDeps): () => void {
     void instance
       .use(commonmarkPreset) // commonmark 去掉标题 slug 插件（标题 id 是块 id，见 block-id.ts）与 6 级标题入口
       .use(ui(() => headingInputRule)) // 行首 # 输入规则，标题最多 3 级（heading-level.ts）
+      .use(ui((s) => edgeArrows(() => s.titleViewRef.current))) // 第一行按 ↑ 到标题、最后一块里按 ↓ 出来（排在 gfm 的表格按键之前）
       .use(gfm)
       .use(rametDialect) // markdown 方言识别（@ramet/shared/md-dialect；服务端 AI 落块 / 导入同一份）
       .use(underlineSchema) // 下划线 mark（PublicPage 同款注册，缺 mark 的视图解析 Yjs 会炸）
@@ -447,7 +452,7 @@ export function startEditorSession(deps: EditorSessionDeps): () => void {
       .use(ui(() => createPageDrop(() => id)))
       .use(ui(() => selectBlocks))
       .use(ui(() => sourceWatch)) // 源码模式（CodeMirror）：正文变了（别人 / agent 改的）通知源码会话回流
-      .use(ui(() => undoRedo))
+      .use(ui(() => [formatUndo, undoRedo].flat()))
       .create()
       .then((instance) => {
         if (destroyed) {
