@@ -78,6 +78,10 @@ function connect(opts: {
 async function waitSynced(provider: HocuspocusProvider): Promise<void> {
   const { promise, resolve, reject } = Promise.withResolvers<void>()
   provider.on('synced', () => resolve())
+  // 被拒了协同库还会一直重连：等到超时才报的话，这一轮要白挂 15 秒，原因也说不对
+  provider.on('close', ({ event }: { event: { code: number } }) => {
+    if (event.code === 4401 || event.code === 4403) reject(new Error('没有权限写这一页'))
+  })
   const timeout = setTimeout(() => reject(new Error('机器人客户端连接超时')), BOT_SYNC_TIMEOUT_MS)
   timeout.unref?.()
   try {
