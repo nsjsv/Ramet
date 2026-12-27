@@ -160,7 +160,6 @@
 
 .bl-title svg {
   align-self: center;
-  flex: none;
   color: var(--ink-3);
 }
 

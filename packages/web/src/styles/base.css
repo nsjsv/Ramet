@@ -177,6 +177,11 @@ button {
   cursor: pointer;
 }
 
+/* 图标（icons.tsx）不跟着一行里的地方缩：地方不够时让文字先被遮住 */
+.ui-icon {
+  flex-shrink: 0;
+}
+
 .app {
   display: flex;
   height: 100vh;

@@ -110,7 +110,6 @@
 }
 
 .set-nav-item svg {
-  flex: none;
   color: var(--ink-3);
 }
 

@@ -285,7 +285,6 @@
 
 .rv-path svg,
 .rv-query svg {
-  flex: none;
   color: var(--ink-3);
 }
 

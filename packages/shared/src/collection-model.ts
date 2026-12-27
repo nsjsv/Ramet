@@ -174,8 +174,8 @@ export const LIST_MAX = 100
 /** 一个视图最多几条筛选条件、几级排序，超出的部分解析时丢掉 */
 export const CONDITIONS_MAX = 50
 export const SORTS_MAX = 10
-/** 表格列宽（像素）的合法区间：解析时夹进来，拖宽入口照这个限 */
-export const COLUMN_WIDTH_MIN = 40
+/** 表格列宽（像素）的合法区间：解析时夹进来，拖宽入口照这个限。最窄正好剩表头的图标 */
+export const COLUMN_WIDTH_MIN = 32
 export const COLUMN_WIDTH_MAX = 2000
 
 /** 筛选条件的运算。一个属性能用哪些经 filterOps 取 */

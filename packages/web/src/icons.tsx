@@ -162,7 +162,7 @@ const BOX: Partial<Record<IconName, string>> = { handle: '0 0 14 16' }
 /** 非 React DOM 用：SVG 字符串。属性与 <Icon> 是同一套 */
 export function iconSvg(name: IconName, width = 16, height = width): string {
   return (
-    `<svg width="${width}" height="${height}" viewBox="${BOX[name] ?? '0 0 24 24'}" fill="none" stroke="currentColor" ` +
+    `<svg class="ui-icon" width="${width}" height="${height}" viewBox="${BOX[name] ?? '0 0 24 24'}" fill="none" stroke="currentColor" ` +
     `stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`
   )
 }
@@ -179,7 +179,7 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={className}
+      className={className ? `ui-icon ${className}` : 'ui-icon'}
       dangerouslySetInnerHTML={{ __html: PATHS[name] }}
     />
   )

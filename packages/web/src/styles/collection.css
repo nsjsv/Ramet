@@ -608,9 +608,9 @@ input.cl-pick[type='checkbox']:is(:checked, :indeterminate) {
   text-align: left;
 }
 
+/* 列拉窄时列名从右边被盖住，图标不动 */
 .cl-th-btn > span {
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .cl-th-btn:hover:not(:disabled) {
@@ -734,6 +734,17 @@ input.cl-pick[type='checkbox']:is(:checked, :indeterminate) {
   font-size: var(--t-xs);
   font-weight: 400;
   opacity: 0;
+  transition: opacity var(--d-1) var(--ease-out);
+}
+
+/* 悬停才出现，不给它留位置：浮在格子右端，盖住一点标题。触屏常显，仍排在标题后面 */
+@media (hover: hover) {
+  .cl-title > .cl-open {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+  }
 }
 
 .cl-row:hover .cl-open,

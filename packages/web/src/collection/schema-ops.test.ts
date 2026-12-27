@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { newStatusOptions, newView, parseCollection, pickView, posAt, readValue, TITLE_PROP_ID } from '@ramet/shared/collection-model'
+import { COLUMN_WIDTH_MIN, newStatusOptions, newView, parseCollection, pickView, posAt, readValue, TITLE_PROP_ID } from '@ramet/shared/collection-model'
 import {
   addOption,
   addProp,
@@ -371,7 +371,7 @@ describe('视图', () => {
     ])
     expect(view.groupBy).toBe('sts001')
     expect(view.shown).toEqual([num])
-    expect(view.widths).toEqual({ [TITLE_PROP_ID]: 40, [num]: 180 })
+    expect(view.widths).toEqual({ [TITLE_PROP_ID]: COLUMN_WIDTH_MIN, [num]: 180 })
     expect(pickView(read(doc), other)).toMatchObject({ filter: { all: [] }, sorts: [], groupBy: null, shown: null, widths: {} })
   })
 
