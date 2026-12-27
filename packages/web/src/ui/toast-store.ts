@@ -6,7 +6,8 @@ export type ToastKind = 'info' | 'success' | 'error'
 export interface ToastItem {
   id: number
   message: string
-  kind: ToastKind
+  /** waiting = 事情还没完，一直留到 dismiss（见 hold） */
+  kind: ToastKind | 'waiting'
   /** 正在演退场：还在列表里，但不再算进上限 */
   leaving: boolean
 }
@@ -43,6 +44,13 @@ export function createToastStore(exitMs: () => number) {
     t.handle = setTimeout(() => dismiss(id), t.left)
   }
 
+  /** 不计时的一条：说的是眼下的状态，状态过去了由出它的人 dismiss。不占 TOAST_MAX 的名额，也不会被新来的挤掉 */
+  function hold(message: string): number {
+    const id = ++seq
+    set([...items, { id, message, kind: 'waiting', leaving: false }])
+    return id
+  }
+
   function dismiss(id: number): void {
     const t = timers.get(id)
     if (t?.handle) clearTimeout(t.handle)
@@ -70,7 +78,7 @@ export function createToastStore(exitMs: () => number) {
     set([...items, { id, message, kind, leaving: false }])
     timers.set(id, { left: duration, since: 0, handle: null, paused: false })
     arm(id)
-    const live = items.filter((x) => !x.leaving)
+    const live = items.filter((x) => !x.leaving && x.kind !== 'waiting')
     for (const old of live.slice(0, Math.max(0, live.length - TOAST_MAX))) dismiss(old.id)
     return id
   }
@@ -95,6 +103,7 @@ export function createToastStore(exitMs: () => number) {
 
   return {
     push,
+    hold,
     dismiss,
     pause,
     resume,

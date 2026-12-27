@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { toolOf } from '@ramet/shared/reply-stats'
 import { api, type AgentInfo } from './api'
 import { builtinAgent } from './assistant/identity'
-import { subscribeControl } from './control'
+import { listenControl } from './control'
 import { keep, recall } from './device-memory'
 
 /* ---------- 默认 agent 设置 ----------
@@ -134,11 +134,12 @@ function loadAgents(): void {
 let controlWired = false
 
 /** 目录是「本机 agents + 在线 connector 上报的 agents」，connector 上下线就会变：
- *  订 control:global（与 App 同一条连接），收到 'agents' 或 (重)连上的 'sync' 就重拉 */
+ *  旁听 App 开着的 control:global，收到 'agents' 或 (重)连上的 'sync' 就重拉。只旁听：这里一订就是一直订，
+ *  自己开连接的话，退出登录后它还占着，会一直去重拨一条连不上的 */
 function wireControl(): void {
   if (controlWired) return
   controlWired = true
-  subscribeControl((ev) => {
+  listenControl((ev) => {
     if (ev === 'agents' || ev === 'sync') loadAgents()
   })
 }

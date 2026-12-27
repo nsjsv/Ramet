@@ -36,6 +36,20 @@ describe('toast store', () => {
     expect(live(s)).toEqual(['custom'])
   })
 
+  test('说状态的那条一直留到收起，新来的挤不掉它，悬停也不会让它开始计时', () => {
+    const s = createToastStore(() => EXIT)
+    const id = s.hold('断了')
+    for (let i = 0; i < TOAST_MAX; i++) s.push(`t${i}`, 'info')
+    s.pause(id)
+    s.resume(id)
+    expect(live(s)).toHaveLength(TOAST_MAX + 1)
+    vi.advanceTimersByTime(60_000)
+    expect(live(s)).toEqual(['断了'])
+    s.dismiss(id)
+    vi.advanceTimersByTime(EXIT)
+    expect(s.snapshot()).toEqual([])
+  })
+
   test('最多同时 3 条：新的进来，最早那条退场；新的排在最后', () => {
     const s = createToastStore(() => EXIT)
     for (const m of ['1', '2', '3', '4']) s.push(m, 'info')

@@ -22,12 +22,17 @@ const bystanders = new Set<(ev: ControlEvent) => void>()
 /** 端口预览：参数 = 哪个页面的预览列表变了；null = 不知道哪个（重连补拉），都当变了 */
 const previewListeners = new Set<(pageId: string | null) => void>()
 let provider: HocuspocusProvider | undefined
+/** 整个网页共用一条协同连接（见 collab-doc.ts），这一份文档连不上 = 都连不上。没有订阅者（没登录）时不连，不算断 */
+let down = false
+const linkWatchers = new Set<(down: boolean) => void>()
 
 /** 无人订阅时断开连接（App 常驻订阅，实际长期在线） */
 export function subscribeControl(cb: (ev: ControlEvent) => void): () => void {
   listeners.add(cb)
   if (!provider) {
     const p = openCollabDoc('control:global')
+    setDown(true)
+    p.on('status', ({ status }: { status: string }) => setDown(status !== 'connected'))
     // 未知 payload 一律当 'changed'（宁可多刷树也不漏）
     p.on('stateless', ({ payload }: { payload: string }) => {
       if (payload.startsWith('previews:')) {
@@ -50,6 +55,7 @@ export function subscribeControl(cb: (ev: ControlEvent) => void): () => void {
     if (listeners.size === 0) {
       provider?.destroy()
       provider = undefined
+      setDown(false)
     }
   }
 }
@@ -75,6 +81,18 @@ export function sendControl(payload: string): void {
 export function listenControl(cb: (ev: ControlEvent) => void): () => void {
   bystanders.add(cb)
   return () => bystanders.delete(cb)
+}
+
+/** 协同连接断了 / 连上了时各叫一次；自己不建连接 */
+export function watchLink(cb: (down: boolean) => void): () => void {
+  linkWatchers.add(cb)
+  return () => linkWatchers.delete(cb)
+}
+
+function setDown(next: boolean): void {
+  if (next === down) return
+  down = next
+  for (const cb of linkWatchers) cb(down)
 }
 
 function emit(ev: ControlEvent): void {

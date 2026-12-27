@@ -45,6 +45,8 @@ export const COPY = {
   retry: '操作失败，请重试',
   /** 发版提示（UpdateNotice.tsx） */
   update: { title: 'Ramet 已更新', hint: '点击刷新，使用新版本', later: '稍后' },
+  /** 断线提示（offline-notice.ts） */
+  offline: '连接断了，正在重连…\n正文改动先存在这台设备上，连上后自动同步',
   /** 图片灯箱：默认显示压缩版，点按钮才拉原图 */
   lightbox: {
     showOriginal: '显示原图',

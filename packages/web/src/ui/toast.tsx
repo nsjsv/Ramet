@@ -26,6 +26,13 @@ export function toast(message: string, o: { kind?: ToastKind; duration?: number 
   store.push(message, o.kind ?? 'info', o.duration)
 }
 
+/** 出一条不会自己消失的 Toast，返回收起它的函数（用户自己点叉也能收） */
+export function holdToast(message: string): () => void {
+  installToasts()
+  const id = store.hold(message)
+  return () => store.dismiss(id)
+}
+
 /** 失败提示：有服务端 / 抛出的具体原因就报原因，否则报 fallback */
 export function toastError(err: unknown, fallback: string): void {
   toast(err instanceof Error && err.message ? err.message : fallback, { kind: 'error' })

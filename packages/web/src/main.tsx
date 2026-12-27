@@ -9,6 +9,7 @@ import { installTheme } from './theme'
 import { installLayerGuards } from './ui/layer-host'
 import { installTips } from './ui/tip'
 import { installToasts } from './ui/toast'
+import { installOfflineNotice } from './offline-notice'
 import UpdateNotice from './UpdateNotice'
 import { trackKeyboardInset } from './viewport'
 
@@ -17,6 +18,9 @@ installLayerGuards()
 
 // Toast 列表是读屏的播报区域，要先于第一条消息挂在页面上（见 ui/toast.tsx）
 installToasts()
+
+// 断线提示：协同连不上时说一声，连上后自己收起（见 offline-notice.ts）
+installOfflineNotice()
 
 // 客户端诊断：只在 ?diag=1 / localStorage['ramet:diag']='1' 时挂监听并上报（默认零开销）
 if (diagnosticsEnabled()) initClientDiagnostics()

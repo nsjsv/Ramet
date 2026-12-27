@@ -125,6 +125,17 @@
   background: var(--danger);
 }
 
+.ui-toast.is-waiting::before {
+  background: var(--warn);
+  animation: run-breathe 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-toast.is-waiting::before {
+    animation: none;
+  }
+}
+
 .ui-toast.is-leaving {
   opacity: 0;
   transform: translateY(4px);
