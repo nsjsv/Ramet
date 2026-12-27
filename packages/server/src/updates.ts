@@ -9,7 +9,7 @@ export const SUMMARY_TEXT_MAX = 80
 // 每条更新默认展示的摘要项数上限（前端可展开其余项，total 用截断前项数）
 export const SUMMARY_ITEM_LIMIT = 20
 
-export type SummaryKind = 'edit' | 'add' | 'del' | 'title' | 'create'
+export type SummaryKind = 'edit' | 'add' | 'del' | 'title' | 'create' | 'trash'
 /** 正文块 / 标题 / 创建的摘要项（diffBlocks 只产这一种） */
 export type BlockSummaryItem = { kind: SummaryKind; text: string }
 /** 集合页的属性定义 / 视图变化 */
@@ -23,6 +23,8 @@ export type SummaryItem =
 
 // 首条快照（链锚点，无前驱）的摘要：只有「创建了」，不带文字
 export const CREATE_SUMMARY: SummaryItem[] = [{ kind: 'create', text: '' }]
+// 合集的一行进了回收站：不是版本，流水里单独一条
+export const TRASH_SUMMARY: SummaryItem[] = [{ kind: 'trash', text: '' }]
 
 // 摘要文字预览统一在这里截断
 function clip(text: string): string {

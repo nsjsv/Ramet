@@ -48,10 +48,10 @@ export const AUTO_SNAPSHOT_INTERVAL_MS = 5 * 60_000
 // 回放 100 条小增量在毫秒级，全量行只占约 1% 存储。版本本身永不删除。
 export const CHECKPOINT_EVERY = 100
 
-// 间隔去重只看用户自己的 auto 快照。AI 那条不算：过程页刚归档完，人马上改一行，
-// 不该被“5 分钟内已有一条”吞掉。created_at 是 now()::text，比较必须显式 ::timestamptz
+// 间隔去重只看这个人自己的 auto 快照。AI 那条、别人那条都不算：过程页刚归档完，人马上改一行；
+// 两个人前后脚改同一张卡片，都不该被“5 分钟内已有一条”吞掉。created_at 是 now()::text，比较必须显式 ::timestamptz
 const SELECT_RECENT_AUTO_SNAPSHOT = `SELECT 1 FROM page_snapshots
-  WHERE page_id = $1 AND origin = 'auto' AND actor = 'user'
+  WHERE page_id = $1 AND origin = 'auto' AND actor = 'user' AND author_id IS NOT DISTINCT FROM $2
     AND created_at::timestamptz >= now() - interval '5 minutes'
   LIMIT 1`
 const SELECT_ANY_SNAPSHOT = 'SELECT 1 FROM page_snapshots WHERE page_id = $1 LIMIT 1'
@@ -227,7 +227,8 @@ export async function insertSnapshot(
   })
 }
 
-// 自动存版：用户连着改，5 分钟内只留一条。AI 写入不并进这一条，
+// 自动存版：同一个人连着改，5 分钟内只留一条；最后一个人离开（leaving）时有没记的再补一条，
+// 不然 5 分钟里后改的那些要等到下次有人改才进历史，还会算到那个人头上。AI 写入不并进这一条，
 // 否则回复落在用户刚存的版本后面，这一轮在历史和编辑记录里就消失了。
 // 是否“真有变更”由 onStoreDocument 调用方把关；空增量 / 内容没变仍由 insertSnapshot 丢掉。
 // 刚建的页面（还没有任何版本、正文空着）不记：一打开客户端就会写空段落 / 块 id，记下来是一条空版本，
@@ -235,13 +236,13 @@ export async function insertSnapshot(
 // control:global 等解析不出 page id 的文档名直接 no-op。
 // 快照是尽力而为的后台任务：页面被并发删除、连接池已关闭等竞态下失败只记日志，
 // 不能把异常顶给 Hocuspocus 的钩子（会变成 unhandled rejection 拖崩进程）
-export async function maybeAutoSnapshot(pool: Pool, docName: string, doc: Y.Doc): Promise<void> {
+export async function maybeAutoSnapshot(pool: Pool, docName: string, doc: Y.Doc, leaving = false): Promise<void> {
   const pageId = PAGE_DOC_NAME.exec(docName)?.[1]
   if (!pageId) return
   try {
     const mark = lastEditor.get(doc) ?? null
-    if (mark?.kind !== 'agent') {
-      const recent = await pool.query(SELECT_RECENT_AUTO_SNAPSHOT, [pageId])
+    if (mark?.kind !== 'agent' && !leaving) {
+      const recent = await pool.query(SELECT_RECENT_AUTO_SNAPSHOT, [pageId, mark?.userId ?? null])
       if (recent.rows.length > 0) return
     }
     if (isBlankPage(doc) && (await pool.query(SELECT_ANY_SNAPSHOT, [pageId])).rows.length === 0) return
@@ -500,9 +501,8 @@ class CollabHub extends Hocuspocus {
 export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocuspocus {
   let hub: Hocuspocus | undefined
   const pending = new Set<Promise<unknown>>()
-  /** 追加增量并登记为在途（drainDocWrites 等的就是这些） */
-  const append = (documentName: string, update: Uint8Array): Promise<unknown> => {
-    const write = pool.query(APPEND_UPDATE, [documentName, Buffer.from(update)])
+  /** 登记为在途（drainDocWrites 等的就是这些） */
+  const track = (write: Promise<unknown>): Promise<unknown> => {
     pending.add(write)
     const done = (): void => {
       pending.delete(write)
@@ -510,6 +510,8 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
     write.then(done, done)
     return write
   }
+  const append = (documentName: string, update: Uint8Array): Promise<unknown> =>
+    track(pool.query(APPEND_UPDATE, [documentName, Buffer.from(update)]))
   // 只对真有变更的文档做自动快照：onChange 才置脏，纯打开 / 关闭不产生版本。
   // WeakSet 按 Y.Doc 实例跟踪，文档 unload 后实例被回收，无需清理
   const dirtyDocs = new WeakSet<Y.Doc>()
@@ -592,6 +594,10 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
       // 上次编辑采集挂在加载完之后：上面的加载 / 播种都没有 context，本就不算编辑
       trackEdits(document)
     },
+    // 都存过了才走的人，最后一次断开不会再触发 onStoreDocument。不等它写完：文档卸载等着这个钩子，关停又等着卸载
+    async onDisconnect({ document, documentName }) {
+      if (document.getConnectionsCount() === 0 && dirtyDocs.has(document)) void track(maybeAutoSnapshot(pool, documentName, document, true))
+    },
     async onStoreDocument({ document, documentName }) {
       // 压缩时机：复用 Hocuspocus 自带 debounce，增量攒够阈值才合并快照并清增量，否则 no-op。
       // 页面行已物理删除则直接跳过：PUT_SNAPSHOT 无外键，压缩会把 purge 清掉的 yjs 两表复活
@@ -609,7 +615,7 @@ export function createHocuspocus(pool: Pool, extensions: Extension[] = []): Hocu
       // 自动快照：与压缩同挂本钩子的 debounce（改动停止约 2s 或断连才触发），天然满足有变更才存；
       // 用户编辑 5 分钟去重，AI 写入另存一条。control:global 等 no-op（见 maybeAutoSnapshot）
       if (dirtyDocs.has(document)) {
-        await maybeAutoSnapshot(pool, documentName, document)
+        await maybeAutoSnapshot(pool, documentName, document, document.getConnectionsCount() === 0)
         // AI 回复块没了 → 它的过程页一起删。挂在存储钩子上：改动停约 2s 或断连才跑，
         // 这段里撤销会把块加回来，不会误删
         const pageId = PAGE_DOC_NAME.exec(documentName)?.[1]

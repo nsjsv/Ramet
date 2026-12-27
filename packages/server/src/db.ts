@@ -124,6 +124,8 @@ ALTER TABLE page_snapshots ADD COLUMN IF NOT EXISTS actor_agent TEXT;
 -- 回收站:删页是软删除,deleted_at NULL = 活,now()::text = 回收时刻。行留在 pages
 -- (树/外键/空间归属全不动),正文(yjs 两表)与版本历史(page_snapshots)原地保留,恢复只是清标记
 ALTER TABLE pages ADD COLUMN IF NOT EXISTS deleted_at TEXT;
+-- 谁删的(更新流水用),恢复时一起清;NULL = 活着,或正文里的块没了带走的,或是加这一列之前删的
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL;
 -- Agent 会话状态:{sessions: {<agentId>: {sessionId, cwd, seen, userId, tools}}},由 agent 适配层读写
 ALTER TABLE pages ADD COLUMN IF NOT EXISTS agent_session jsonb;
 -- 正文纯文本索引:collab onStoreDocument 时从 Y.Doc 正文 fragment 抽取填充;

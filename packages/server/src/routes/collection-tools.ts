@@ -110,7 +110,7 @@ export function rowsCreator(deps: CollectionToolDeps) {
       create: async () => {
         const ids: string[] = []
         for (const row of ready) {
-          const created = await insertRow(write, user, collection, { ...row, after: null, before: null })
+          const created = await insertRow(write, user, collection, { ...row, after: null, before: null, as: 'agent' })
           if (!created) break
           // 校验过了才建，这里还失败只可能是校验之后合集定义又变了
           if (created === 'taken' || !created.ok) throw new Error(created === 'taken' ? '行 id 冲突了' : aiWriteError(created.error, await readSchema(deps.pool, collection.id, deps.getLiveDoc)))

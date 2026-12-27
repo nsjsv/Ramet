@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { CollectionSchema } from '@ramet/shared/collection-model'
 import { api, HISTORY_PAGE, type UpdateEntry, type UpdateSummaryItem } from './api'
 import { useCachedLoad } from './cached-load'
@@ -11,8 +12,10 @@ import { orderSummary, propItemText } from './collection/value-text'
 
 /** 这条编辑记录署名谁 */
 export function editAuthorName(entry: Pick<UpdateEntry, 'actor' | 'actor_agent' | 'author_username'>, username: string): string {
-  if (entry.actor === 'agent') return agentLabel(entry.actor_agent)
-  if (entry.author_username === username) return '你'
+  const own = entry.author_username === username
+  // 几个人都用 AI 时，光写「AI」看不出是谁让它改的
+  if (entry.actor === 'agent') return agentLabel(entry.actor_agent) + (own || !entry.author_username ? '' : `（${entry.author_username}）`)
+  if (own) return '你'
   return entry.author_username ?? '有人'
 }
 
@@ -22,8 +25,6 @@ interface Props {
   username: string
   /** 点条目时钟：跳到历史版本 Tab 并选中该快照；缺省 = 没有历史版本 Tab，不画时钟 */
   onJump?: (snapshotId: string) => void
-  /** 集合的行页面：所属集合 id（属性项按它的当前定义显示名字与值；与属性区共用同一条集合连接） */
-  collectionId?: string | null
   /** 人员属性的显示名按这个空间的成员取 */
   spaceId?: string | null
 }
@@ -40,10 +41,10 @@ export function relativeTime(raw: string): string {
   return date.getFullYear() === new Date().getFullYear() ? md : `${date.getFullYear()}年${md}`
 }
 
-/** 行属性的显示上下文：当前属性定义（没到 = null）与人员所在空间 */
+/** 行属性的显示上下文：所属集合的当前属性定义（没到 = null）与人员所在空间 */
 type PropContext = { schema: CollectionSchema | null; spaceId: string | null }
 
-/** 摘要项一行：del 删除线灰字、edit/add 蓝色高亮、title 前缀 + 新标题；prop / schema 是集合的属性与定义；create 不渲染 */
+/** 摘要项一行：del 删除线灰字、edit/add 蓝色高亮、title 前缀 + 新标题；prop / schema 是集合的属性与定义；create / trash 不渲染 */
 function SummaryLine({ item, ctx }: { item: UpdateSummaryItem; ctx: PropContext }) {
   if (item.kind === 'prop') return <div className="uf-sum">{propItemText(item, ctx.schema, ctx.spaceId)}</div>
   if (item.kind === 'schema') {
@@ -72,30 +73,41 @@ function SummaryLine({ item, ctx }: { item: UpdateSummaryItem; ctx: PropContext 
   )
 }
 
-/** 读得见的摘要项（create 不进摘要区，动作行已表达「创建了」） */
+/** 读得见的摘要项（create / trash 不进摘要区，动作行已表达「创建了」「删除了」） */
 function summaryItems(entry: UpdateEntry): UpdateEntry['summary'] {
-  return entry.summary.filter((s) => s.kind !== 'create')
+  return entry.summary.filter((s) => s.kind !== 'create' && s.kind !== 'trash')
 }
 
-/** 流水里只列读得见的更新：「创建了」，或至少有一项摘要。只加减了空行、只改了节点属性、改了又撤销留下的
+/** 流水里只列读得见的更新：「创建了」「删除了」，或至少有一项摘要。只加减了空行、只改了节点属性、改了又撤销留下的
  *  老版本等没有可读摘要的条目不列，它们仍在「历史版本」里，可以查看 / 恢复 */
 function isVisibleUpdate(entry: UpdateEntry): boolean {
-  return entry.summary[0]?.kind === 'create' || summaryItems(entry).length > 0
+  return ACTIONS[entry.summary[0]?.kind ?? ''] !== undefined || summaryItems(entry).length > 0
 }
 
-/** 单条更新：作者行动作 + 相对时间 + 时钟，次行页面标题，再下摘要（默认 4 项，可展开） */
+/** 整条就是一个动作的更新；其余都是「编辑了」 */
+const ACTIONS: Record<string, string | undefined> = { create: '创建了', trash: '删除了' }
+
+/** 单条更新：作者行动作 + 相对时间 + 时钟，次行页面标题，再下摘要（默认 4 项，可展开）。
+ *  改的是嵌着的合集或里面的一行时，标题点了去那一页；历史版本是各页自己的，时钟只给本页的 */
 function UpdateItem({
   entry,
+  pageId,
   username,
   onJump,
-  ctx,
+  spaceId,
 }: {
   entry: UpdateEntry
+  pageId: string
   username: string
   onJump?: (snapshotId: string) => void
-  ctx: PropContext
+  spaceId: string | null
 }) {
   const [expanded, setExpanded] = useState(false)
+  // store 按集合引用计数：与页面上的看板、属性区同一条连接
+  const ctx: PropContext = { schema: useCollectionSchema(useCollection(entry.collection_id)), spaceId }
+  const here = entry.page_id === pageId
+  const trashed = entry.summary[0]?.kind === 'trash'
+  const title = entry.title || COPY.untitled
   const items = orderSummary(summaryItems(entry), ctx.schema)
   const shown = expanded ? items : items.slice(0, 4)
   // 展开后能看到多少项就用多少报数：服务端截 20 时 summary_total 会虚高，按实有项数算
@@ -104,9 +116,9 @@ function UpdateItem({
     <div className="uf-entry">
       <div className="uf-entry-top">
         <span className="uf-author">{editAuthorName(entry, username)}</span>
-        <span className="uf-action">{entry.summary[0]?.kind === 'create' ? '创建了' : '编辑了'}</span>
+        <span className="uf-action">{ACTIONS[entry.summary[0]?.kind ?? ''] ?? '编辑了'}</span>
         <span className="uf-time">{relativeTime(entry.created_at)}</span>
-        {onJump && (
+        {onJump && here && (
           <button
             type="button"
             className="uf-jump"
@@ -118,7 +130,13 @@ function UpdateItem({
           </button>
         )}
       </div>
-      <div className="uf-entry-title">{entry.title || '无标题'}</div>
+      {here || trashed ? (
+        <div className="uf-entry-title">{title}</div>
+      ) : (
+        <Link className="uf-entry-title is-link" to={`/page/${entry.page_id}`}>
+          {title}
+        </Link>
+      )}
       {shown.length > 0 && (
         <div className="uf-sums">
           {shown.map((s, i) => (
@@ -137,11 +155,8 @@ function UpdateItem({
 
 /** 更新流水面板：拉 /updates 渲染倒序条目；分页续拉（版本永不删除，历史可以很长）。
  *  第一页按页面 id 缓存（cached-load.ts）：Drawer 切回本 Tab 重挂载时先画上次的、后台重拉；续拉的更早几页不缓存 */
-export default function UpdatesFeed({ pageId, username, onJump, collectionId = null, spaceId = null }: Props) {
-  // 行页面：当前属性定义（store 按集合引用计数，与属性区同一条连接）；人员名单到了重画
-  const schema = useCollectionSchema(useCollection(collectionId))
-  usePeopleTick()
-  const ctx: PropContext = { schema, spaceId }
+export default function UpdatesFeed({ pageId, username, onJump, spaceId = null }: Props) {
+  usePeopleTick() // 人员名单到了重画
   const first = useCachedLoad<UpdateEntry[]>(`updates:${pageId}`, () => api.listUpdates(pageId, { limit: HISTORY_PAGE }))
   /** 续拉到的更早几页（不缓存）；页面换了就清掉 */
   const [older, setOlder] = useState<{ pageId: string; rows: UpdateEntry[]; full: boolean } | null>(null)
@@ -187,7 +202,7 @@ export default function UpdatesFeed({ pageId, username, onJump, collectionId = n
       {entries === null && !error && <div className="vh-empty">加载中…</div>}
       {visible?.length === 0 && !hasMore && <div className="vh-empty">还没有动态，编辑页面会自动生成</div>}
       {visible?.map((entry) => (
-        <UpdateItem key={entry.id} entry={entry} username={username} onJump={onJump} ctx={ctx} />
+        <UpdateItem key={entry.id} entry={entry} pageId={pageId} username={username} onJump={onJump} spaceId={spaceId} />
       ))}
       {hasMore && (
         <button type="button" className="vh-more" onClick={() => void loadMore()} disabled={loadingMore}>

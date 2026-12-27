@@ -257,7 +257,7 @@ export function boardsRoutes(pool: Pool, notify?: () => void, notifyBoards?: () 
     if (!(await canWriteBoard(user, board))) return c.json({ error: 'forbidden' }, 403)
     const trashed = await withTransaction(pool, async (client) => {
       const items = (await client.query<{ item_id: string }>(SELECT_BOARD_PAGE_ITEMS, [board.id])).rows
-      const ids = await trashPageSubtree(client, items.map((r) => r.item_id))
+      const ids = await trashPageSubtree(client, items.map((r) => r.item_id), user.id)
       await client.query(DELETE_BOARD, [board.id])
       return ids
     })
@@ -337,7 +337,7 @@ export function boardsRoutes(pool: Pool, notify?: () => void, notifyBoards?: () 
     const trashed = await withTransaction(pool, async (client) => {
       const subtree = (await client.query<{ id: string }>(SELECT_FOLDER_SUBTREE, [folder.id])).rows.map((r) => r.id)
       const items = (await client.query<{ item_id: string }>(SELECT_FOLDER_PAGE_ITEMS, [subtree])).rows
-      const ids = await trashPageSubtree(client, items.map((r) => r.item_id))
+      const ids = await trashPageSubtree(client, items.map((r) => r.item_id), user.id)
       await client.query(DELETE_FOLDER, [folder.id])
       return ids
     })

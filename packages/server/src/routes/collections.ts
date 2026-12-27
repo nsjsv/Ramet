@@ -307,7 +307,7 @@ export function collectionRoutes(deps: CollectionDeps) {
     // 只收这个集合的活行，别的 id（不存在、别的集合、已在回收站）一律当不存在，不理
     const rows = await membersAmong(pool, id, ids)
     // 删行是把行页面（连同子页）移进回收站，页面列表变了，客户端经它感知行出了集合
-    return c.json({ trashed: await trashPageSubtree(pool, rows, notify) })
+    return c.json({ trashed: await trashPageSubtree(pool, rows, c.get('user').id, notify) })
   })
 
   app.post('/api/collections/:id/rows/set', auth, async (c) => {

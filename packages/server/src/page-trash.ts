@@ -23,16 +23,17 @@ const SELECT_SUBTREE_ALIVE = `WITH RECURSIVE sub AS (
 // 回收站条目 = 被删子树的根（父页面仍活着或没有父）。列表、restore 守卫、内联集合的候选共用这一个谓词，被判定的页面行别名要是 p
 export const TRASH_ENTRY_PREDICATE = `p.deleted_at IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM pages a WHERE a.id = p.parent_id AND a.deleted_at IS NOT NULL)`
-const TRASH_SUBTREE = `UPDATE pages SET deleted_at = now()::text WHERE id = ANY($1::text[]) RETURNING id`
-const RESTORE_SUBTREE = `UPDATE pages SET deleted_at = NULL WHERE id = ANY($1::text[])`
+const TRASH_SUBTREE = `UPDATE pages SET deleted_at = now()::text, deleted_by = $2 WHERE id = ANY($1::text[]) RETURNING id`
+const RESTORE_SUBTREE = `UPDATE pages SET deleted_at = NULL, deleted_by = NULL WHERE id = ANY($1::text[])`
 
 // 活子树整棵移入回收站，POST /api/pages/:id/trash 与目录 / 目录树删除共用。
 // 调用方负责可见性和可写闸门；db 可以是 Pool 或事务里的 PoolClient（boards.ts 在同一事务内回收）；notify 注入树广播。
-// 入参是 id 集，一次可盖章多棵子树；返回被回收的活页面 id 集
-export async function trashPageSubtree(db: Db, pageIds: string[], notify?: () => void): Promise<string[]> {
+// 入参是 id 集，一次可盖章多棵子树；返回被回收的活页面 id 集。
+// by = 谁删的；不是谁点的删除（正文里的块没了带走的）给 null
+export async function trashPageSubtree(db: Db, pageIds: string[], by: string | null, notify?: () => void): Promise<string[]> {
   if (pageIds.length === 0) return []
   const trashed = (await db.query<{ id: string }>(SELECT_SUBTREE_ALIVE, [pageIds])).rows.map((r) => r.id)
-  if (trashed.length > 0) await db.query(TRASH_SUBTREE, [trashed])
+  if (trashed.length > 0) await db.query(TRASH_SUBTREE, [trashed, by])
   notify?.()
   return trashed
 }

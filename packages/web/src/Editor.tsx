@@ -563,6 +563,7 @@ export default function EditorPage({
           pageId={id}
           readOnly={readOnly}
           username={username}
+          spaceId={page?.space_id ?? null}
           getViews={getViews}
           onClose={() => setHistoryOpen(false)}
           onRestore={restoreSnapshot}

@@ -127,7 +127,7 @@ export async function insertRow(
   deps: RowWriteDeps,
   user: User,
   collection: CollectionPage,
-  input: { id?: string; title: string; set?: unknown; blocks?: Block[]; after: string | null; before: string | null },
+  input: { id?: string; title: string; set?: unknown; blocks?: Block[]; after: string | null; before: string | null; as?: 'user' | 'agent' },
 ): Promise<{ ok: true; id: string; renumbered: boolean } | WriteFailure | null | 'taken'> {
   const schema = await readSchema(deps.pool, collection.id, deps.getLiveDoc)
   const set = input.set === undefined ? null : await readSet(deps, input.set, schema, collection)
@@ -149,6 +149,7 @@ export async function insertRow(
     after: input.after,
     before: input.before,
     numbered: numbered(schema),
+    as: input.as ?? 'user',
   })
   if (!created || created === 'taken') return created
   await writeReverse(deps.write, deps.projector.flushRow, user, plans.plans)

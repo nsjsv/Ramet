@@ -12,6 +12,8 @@ type Base = {
   readOnly: boolean
   /** 当前登录用户名：更新条目里自己的操作显示「你」 */
   username: string
+  /** 页面所在的空间：更新条目里人员属性的名字按它的成员取 */
+  spaceId: string | null
   onClose: () => void
 }
 
@@ -36,7 +38,7 @@ type Props = Base &
 
 /** 右侧抽屉壳：头部「更新 | 历史版本」Tab + 关闭按钮；内容面板按 Tab 二选一挂载，切换即重拉 */
 export default function HistoryDrawer(props: Props) {
-  const { pageId, readOnly, username, onClose } = props
+  const { pageId, readOnly, username, spaceId, onClose } = props
   const [tab, setTab] = useState<'updates' | 'history'>('updates')
   // 更新条目时钟 → 记目标快照并切 Tab；历史面板选中后经 onJumped 复位，避免下次打开重复跳
   const [jumpSnapshotId, setJumpSnapshotId] = useState<string | null>(null)
@@ -54,8 +56,7 @@ export default function HistoryDrawer(props: Props) {
         pageId={pageId}
         username={username}
         onJump={handleJump}
-        collectionId={row?.collectionId ?? null}
-        spaceId={row?.spaceId ?? null}
+        spaceId={spaceId}
       />
     )
   } else if (props.history === 'collection') {

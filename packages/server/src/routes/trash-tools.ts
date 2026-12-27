@@ -52,7 +52,7 @@ export function trashToolRoutes(app: Hono, deps: TrashToolDeps): void {
       if (!('page' in found)) return c.json({ error: ids.length > 1 ? `page:${id}：${found.error}` : found.error }, found.status)
       pages.push(found.page)
     }
-    const run = async () => ({ ok: true, trashed: (await trashPageSubtree(pool, ids, notify)).length })
+    const run = async () => ({ ok: true, trashed: (await trashPageSubtree(pool, ids, g.user.id, notify)).length })
     if (g.ctx.mayTrash) return c.json(await run())
     const { pageId } = g.ctx
     if (!pageId) return c.json({ error: '这个会话没有绑定页面，没法弹出审批，不能删除' }, 403)

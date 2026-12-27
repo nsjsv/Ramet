@@ -59,7 +59,7 @@ export async function syncInlineCollections(pool: Pool, hostId: string, doc: Y.D
       } else if (!c.trashed && c.ref_host === hostId) {
         // 块不在了，而它上一次就是在这个宿主里被看到的：连同行进回收站，记下是块带走的
         await withTransaction(pool, async (client) => {
-          await trashPageSubtree(client, [c.id])
+          await trashPageSubtree(client, [c.id], null)
           await client.query(MARK_TRASHED_BY_BLOCK, [c.id])
         })
         changed = true

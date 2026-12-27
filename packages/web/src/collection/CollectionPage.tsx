@@ -158,6 +158,7 @@ export default function CollectionPage({ pages, onChanged, onTitleLive, username
           pageId={id}
           readOnly={readOnly}
           username={username}
+          spaceId={page?.space_id ?? null}
           history="collection"
           onRestoreCollection={restoreVersion}
           onClose={() => setHistoryOpen(false)}

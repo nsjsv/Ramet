@@ -17,7 +17,8 @@ import {
 } from '@ramet/shared/collection-model'
 import { between, compareRows } from '@ramet/shared/collection-query'
 import { copyPageTree } from '../clone.js'
-import { loadDocForRead, writeDocState } from '../collab.js'
+import { insertSnapshot, loadDocForRead, writeDocState } from '../collab.js'
+import { isBlankPage } from '../doc-content.js'
 import { withTransaction } from '../db.js'
 import type { Block } from '@ramet/shared/markdown-blocks'
 import { newPageDoc } from '../agents/markdown.js'
@@ -471,6 +472,8 @@ export type NewRow = {
   before: string | null
   /** 集合有自动编号属性：同一事务里取号，响应里的行就带着号 */
   numbered: boolean
+  /** 人自己建的，还是 AI 替他建的 */
+  as: 'user' | 'agent'
 }
 
 /** 建行：文档（标题 + Y.Map('props')）先整份写好，再在一个事务里建页面行、定位置、落副本 —— 行文档还没被加载过，
@@ -509,7 +512,11 @@ export async function createRow(pool: Pool, input: NewRow): Promise<{ id: string
     if (input.id !== undefined && (err as { code?: string }).code === '23505') return 'taken'
     throw err
   }
-  if (created) return created
+  if (created) {
+    // 建好就留一版，更新流水里才有「谁创建了」；不然要等第一次有人改，还会算到改的人头上。空行不留，同 maybeAutoSnapshot
+    if (input.title || !isBlankPage(doc)) await insertSnapshot(pool, id, input.title, 'auto', doc, input.ownerId, input.as)
+    return created
+  }
   await pool.query(DELETE_DOC_STATE, [docName])
   return null
 }

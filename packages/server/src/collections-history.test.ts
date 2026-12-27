@@ -30,7 +30,7 @@ describe('行的「更新」流水带属性差异', () => {
     // 自动快照（5 分钟去重）未必赶得上：手动存一版；若自动快照先到，手动存版是空增量、返回那一条，摘要相同
     expect((await snapshot(t.member.cookie, rowId)).status).toBe(201)
     await eventually(async () => {
-      const res = await updates(t.viewer.cookie, rowId)
+      const res = await updates(t.owner.cookie, rowId)
       expect(res.status).toBe(200)
       expect(res.body[0]!.summary).toEqual([{ kind: 'prop', prop: c.status.id, from: c.todo, to: c.doing }])
     })

@@ -11,7 +11,7 @@ import type { Projector } from '../collections/projector.js'
 import { newPageDoc } from '../agents/markdown.js'
 import { myPersonalSpaceId } from '../clone.js'
 import { iconParams, isIconSourceMime, parseIconInput, SELECT_ICON_SOURCE_MIME, SET_PAGE_ICON, apiPageColumns, rowIcon, toApiPage } from '../page-icon.js'
-import { summarizeChange, summaryState, SUMMARY_ITEM_LIMIT, type SummaryItem, type SummaryState } from '../updates.js'
+import { readUpdates } from '../page-updates.js'
 import { readEditMarks } from '../edit-marks.js'
 import { restorePageSubtree, SELECT_SUBTREE_ALL, TRASH_ENTRY_PREDICATE, trashPageSubtree } from '../page-trash.js'
 import { SELECT_ALL_MINE, syncPages } from '../page-sync.js'
@@ -76,22 +76,6 @@ type SnapshotRow = {
   created_at: string
 }
 
-// 更新流水条目:一条快照相对其上一条的块级差异摘要。
-// author 两字段在未知编辑者时为 NULL。actor=agent 时展示名看 actor_agent,不看用户名。
-// summary 截 SUMMARY_ITEM_LIMIT 项,total 记截断前项数
-type UpdateEntry = {
-  id: string
-  title: string
-  origin: string
-  created_at: string
-  author_id: string | null
-  author_username: string | null
-  actor: 'user' | 'agent'
-  actor_agent: string | null
-  summary: SummaryItem[]
-  summary_total: number
-}
-
 // ---------- SQL 常量 ----------
 
 // 活页面读路径一律走 live_pages 视图(唯一读边界,见 db.ts DDL),已回收页面天然不可见,不必每处再判 deleted_at。
@@ -150,22 +134,6 @@ const SELECT_SNAPSHOTS_GT = `SELECT id, title, origin, created_at FROM page_snap
   ORDER BY created_at ASC, id ASC LIMIT $3`
 const SELECT_SNAPSHOT = `SELECT id, title, origin, created_at FROM page_snapshots
   WHERE id = $1 AND page_id = $2`
-// 更新流水的有界窗口:最新 limit 条(可选 before 游标限定更早范围),倒序取。
-// LEFT JOIN users 出作者名(未知编辑者 author_id NULL → username 也 NULL)
-const SELECT_UPDATES_WINDOW = `SELECT s.id, s.title, s.origin, s.created_at, s.data, s.author_id,
-  u.username AS author_username, s.actor, s.actor_agent
-  FROM page_snapshots s LEFT JOIN users u ON u.id = s.author_id
-  WHERE s.page_id = $1 AND ($2::text IS NULL OR s.created_at < $2::text)
-  ORDER BY s.created_at DESC, s.id DESC LIMIT $3`
-// 回放起点:窗口首行之前最近的一个检查点(全量行)。NULL = 窗口已含链首行(无前驱,摘要按"创建了")
-const SELECT_UPDATES_BASE = `SELECT max(created_at) AS at FROM page_snapshots
-  WHERE page_id = $1 AND is_base AND created_at < $2::text`
-// 回放片段:[起点, 窗口首行) 的链序行,只为把状态推进到窗口首行的前一行(不产摘要),
-// 行数 ≤ 检查点间隔;title 要取,它是窗口首条摘要的标题基线
-const SELECT_UPDATES_SLICE = `SELECT title, data FROM page_snapshots
-  WHERE page_id = $1 AND created_at >= $2::text AND created_at < $3::text
-  ORDER BY created_at ASC, id ASC`
-
 // 可见 = 有任意角色;可写 = owner|member,viewer 只能看。boards.ts 目录树写门共用(勿另写一份)
 export function writable(role: SpaceRole | null): boolean {
   return role === 'owner' || role === 'member'
@@ -564,7 +532,7 @@ export function pagesRoutes(
     const role = page ? await pageRole(pool, user, page) : null
     if (!page || role === null) return c.json({ error: 'page not found' }, 404)
     if (!writable(role)) return c.json({ error: 'forbidden' }, 403)
-    const trashed = await trashPageSubtree(pool, [id], notify)
+    const trashed = await trashPageSubtree(pool, [id], user.id, notify)
     return c.json({ trashed })
   })
 
@@ -674,65 +642,12 @@ export function pagesRoutes(
   })
 
   app.get('/api/pages/:id/updates', async (c) => {
-    const page = await visiblePage(c.get('user'), c.req.param('id'))
+    const user = c.get('user')
+    const page = await visiblePage(user, c.req.param('id'))
     if (!page) return c.json({ error: 'page not found' }, 404)
-    // 更新 = 快照链相邻对的块级 diff,零新表:把状态从某个检查点回放到窗口末条,
-    // 每行 apply 完即该时刻的中间状态,相邻对算摘要。
-    // ?limit=N(缺省 50,上限 200)只产最新 N 条(顶部栏「最近编辑」拉 1 条);
-    // ?before=<created_at> 续拉更早一页。回放行数 ≤ 检查点间隔 + limit,与历史长度无关 ——
-    // 版本永不删除,所以「每次请求全链回放」这条路必须堵死
-    const { limit, before } = historyPage(c.req.query('limit'), c.req.query('before'))
-    const { rows } = await pool.query<{
-      id: string
-      title: string
-      origin: string
-      created_at: string
-      data: Buffer
-      author_id: string | null
-      author_username: string | null
-      actor: string
-      actor_agent: string | null
-    }>(SELECT_UPDATES_WINDOW, [page.id, before, limit])
-    const doc = new Y.Doc()
-    // 每步的摘要状态:正文块 + 标题 + 行属性(普通页面恒空);集合页另解析属性定义与视图(collection-history)
-    const isCollection = page.kind === 'collection'
-    // 窗口首行的前一行 = diff 基线。回放起点取它的最近检查点,切片只为把状态推进到它
-    let prev: SummaryState | null = null
-    const oldest = rows[rows.length - 1]?.created_at
-    if (oldest !== undefined) {
-      const base = (await pool.query<{ at: string | null }>(SELECT_UPDATES_BASE, [page.id, oldest])).rows[0]?.at
-      if (base != null) {
-        const slice = await pool.query<{ title: string; data: Buffer }>(SELECT_UPDATES_SLICE, [page.id, base, oldest])
-        for (const row of slice.rows) Y.applyUpdate(doc, row.data)
-        // 片段最后一行就是窗口首行的前一行;片段为空只可能是脏链,退化成"无前驱"
-        const last = slice.rows[slice.rows.length - 1]
-        if (last) prev = summaryState(doc, last.title, isCollection)
-      }
-    }
-    const entries: UpdateEntry[] = []
-    // 链序(created_at 升序)= 物化应用序:倒着遍历窗口行即升序回放
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const row = rows[i]!
-      Y.applyUpdate(doc, row.data)
-      const cur = summaryState(doc, row.title, isCollection)
-      const summary = summarizeChange(prev, cur)
-      entries.push({
-        id: row.id,
-        title: row.title,
-        origin: row.origin,
-        created_at: row.created_at,
-        author_id: row.author_id,
-        author_username: row.author_username,
-        actor: row.actor === 'agent' ? 'agent' : 'user',
-        actor_agent: row.actor === 'agent' ? row.actor_agent : null,
-        // 每条上限 SUMMARY_ITEM_LIMIT 项,total 记截断前项数(前端据此展示「查看其余 N 项」)
-        summary: summary.slice(0, SUMMARY_ITEM_LIMIT),
-        summary_total: summary.length,
-      })
-      prev = cur
-    }
-    // 回放必须升序,展示按时间倒序(最新在前,同快照列表)
-    return c.json(entries.reverse())
+    // 空间主人看得到这页上所有人的操作（私人页是它的主人），别人只看自己的
+    const all = (await pageRole(pool, user, page)) === 'owner' || page.private_owner === user.id
+    return c.json(await readUpdates(pool, page.id, all ? null : user.id, historyPage(c.req.query('limit'), c.req.query('before'))))
   })
 
   app.post('/api/pages/:id/snapshots', async (c) => {

@@ -291,7 +291,7 @@ export interface PageSnapshotDetail extends PageSnapshot {
 
 // ---------- 页面更新流水 ----------
 
-export type UpdateSummaryKind = 'edit' | 'add' | 'del' | 'title' | 'create'
+export type UpdateSummaryKind = 'edit' | 'add' | 'del' | 'title' | 'create' | 'trash'
 
 /** 集合页的属性定义 / 视图变化 */
 export type UpdateSchemaOp = 'prop_add' | 'prop_del' | 'prop_edit' | 'view_add' | 'view_del' | 'view_edit'
@@ -307,9 +307,13 @@ export type UpdateSummaryItem =
   /** 集合页的属性定义 / 视图变化：text = 名字（删除取旧名） */
   | { kind: 'schema'; op: UpdateSchemaOp; text: string }
 
-/** 一条更新 = 一条快照 vs 其上一条的块级差异摘要（服务端已按时间倒序） */
+/** 一条更新 = 一条快照 vs 其上一条的块级差异摘要（服务端已按时间倒序）；合集里删掉的行也各占一条，摘要是 trash */
 export interface UpdateEntry {
   id: string
+  /** 改的是哪一页：这一页，或嵌在它里面的合集、合集里的一行 */
+  page_id: string
+  /** 改的是合集里的一行时，那个合集（属性按它的定义显示） */
+  collection_id: string | null
   title: string
   origin: 'auto' | 'manual'
   created_at: string
