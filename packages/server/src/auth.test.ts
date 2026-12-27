@@ -5,7 +5,7 @@ import * as Y from 'yjs'
 import { closePool, getPool, initDb } from './db.js'
 import { startServer } from './index.js'
 import { hashPassword, SESSION_COOKIE } from './auth.js'
-import { CHANNELS_PATH } from '@ramet/shared/collab-channels'
+import { CHANNELS_URL } from '@ramet/shared/collab-channels'
 import { PAGE_OWNER_HEADER, PAGE_OWNER_PARAM, SWITCHED_USER } from '@ramet/shared/page-owner'
 import { migrateAgain, truncateAll } from './test-helpers.js'
 
@@ -831,7 +831,7 @@ test('别的标签页换了人登录：上一个人的旧页面读写都不照�
   expect((await pool.query('SELECT 1 FROM pages WHERE owner_id = $1', [bob])).rowCount).toBe(0)
   const dial = (owner: string): Promise<string> => {
     const { promise, resolve } = Promise.withResolvers<string>()
-    const ws = new WebSocket(`ws://127.0.0.1:${s.port}${CHANNELS_PATH}?${PAGE_OWNER_PARAM}=${owner}`, { headers: { cookie: cookie! } })
+    const ws = new WebSocket(`ws://127.0.0.1:${s.port}${CHANNELS_URL}&${PAGE_OWNER_PARAM}=${owner}`, { headers: { cookie: cookie! } })
     ws.on('open', () => (resolve('连上'), ws.close()))
     ws.on('error', () => resolve('不给连'))
     return promise

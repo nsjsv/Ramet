@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import * as Y from 'yjs'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
-import { Channel, ChannelPool, CHANNELS_PATH, decodeFrame, encodeFrame, type Wire } from '@ramet/shared/collab-channels'
+import { Channel, ChannelPool, CHANNELS_URL, decodeFrame, encodeFrame, type Wire } from '@ramet/shared/collab-channels'
 import { base, insertUser, login, pool as db, postJson, s, waitFor } from './agents/test-kit.js'
 
 type Person = { id: string; cookie: string }
@@ -20,7 +20,7 @@ function tab(who: Person): Tab {
   const wires: WebSocket[] = []
   const codes: number[] = []
   const channels = new ChannelPool(() => {
-    const ws = new WebSocket(`ws://127.0.0.1:${s.port}${CHANNELS_PATH}`, { headers: { cookie: who.cookie } })
+    const ws = new WebSocket(`ws://127.0.0.1:${s.port}${CHANNELS_URL}`, { headers: { cookie: who.cookie } })
     ws.on('error', () => undefined)
     wires.push(ws)
     return ws as unknown as Wire
@@ -35,7 +35,7 @@ function tab(who: Person): Tab {
     wires,
     codes,
     open(name) {
-      const websocketProvider = new HocuspocusProviderWebsocket({ url: CHANNELS_PATH, WebSocketPolyfill: PooledSocket as unknown as typeof WebSocket, delay: 50, minDelay: 50 })
+      const websocketProvider = new HocuspocusProviderWebsocket({ url: CHANNELS_URL, WebSocketPolyfill: PooledSocket as unknown as typeof WebSocket, delay: 50, minDelay: 50 })
       const provider = new HocuspocusProvider({ websocketProvider, name, broadcast: false })
       provider.on('close', ({ event }: { event: { code: number } }) => codes.push(event.code))
       provider.on('destroy', () => {
@@ -186,6 +186,10 @@ describe('连接断了', () => {
   })
 })
 
+it('通道连接不另开路径：代理和 CDN 只放行 /collab', () => {
+  expect(new URL(CHANNELS_URL, 'http://ramet').pathname).toBe('/collab')
+})
+
 describe('对方乱发', () => {
   const raw = async (who: Person, path: string): Promise<WebSocket> => {
     const ws = new WebSocket(`ws://127.0.0.1:${s.port}${path}`, { headers: { cookie: who.cookie } })
@@ -195,7 +199,7 @@ describe('对方乱发', () => {
   }
   const closed = (ws: WebSocket): Promise<number> => new Promise((r) => ws.on('close', r))
 
-  it.each(['/collab', CHANNELS_PATH])('%s 收到不合协议的 ws 帧：只断它自己，服务端还在', async (path) => {
+  it.each(['/collab', CHANNELS_URL])('%s 收到不合协议的 ws 帧：只断它自己，服务端还在', async (path) => {
     const alice = await person('alice', 'admin')
     const ws = await raw(alice, path)
     const gone = closed(ws)
@@ -205,7 +209,7 @@ describe('对方乱发', () => {
     expect((await send(alice, 'GET', '/api/spaces')).status).toBe(200)
   })
 
-  it.each([CHANNELS_PATH, '/term', '/connector'])('%s 握手到一半对方就断了：服务端还在', async (path) => {
+  it.each([CHANNELS_URL, '/term', '/connector'])('%s 握手到一半对方就断了：服务端还在', async (path) => {
     const alice = await person('alice', 'admin')
     for (let i = 0; i < 20; i++) {
       const half = connect(s.port, '127.0.0.1')
@@ -221,11 +225,11 @@ describe('对方乱发', () => {
 
   it('认不得的帧、重复的通道编号：断开', async () => {
     const alice = await person('alice', 'admin')
-    const short = await raw(alice, CHANNELS_PATH)
+    const short = await raw(alice, CHANNELS_URL)
     const shortGone = closed(short)
     short.send(Buffer.from([9]))
     expect(await shortGone).toBe(1002)
-    const twice = await raw(alice, CHANNELS_PATH)
+    const twice = await raw(alice, CHANNELS_URL)
     const twiceGone = closed(twice)
     twice.send(encodeFrame({ kind: 'open', id: 1 }))
     twice.send(encodeFrame({ kind: 'open', id: 1 }))

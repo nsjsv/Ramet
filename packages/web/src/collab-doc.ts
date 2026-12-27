@@ -4,13 +4,13 @@
 
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
-import { Channel, ChannelPool, CHANNELS_PATH, type Wire } from '@ramet/shared/collab-channels'
+import { Channel, ChannelPool, CHANNELS_URL, type Wire } from '@ramet/shared/collab-channels'
 import { PAGE_OWNER_PARAM } from '@ramet/shared/page-owner'
 import { onMemoryOwner, signedInAs } from './device-memory'
 
 /** dev 走 vite 代理，线上同源直连：一律按 location.host 推导 */
 const pool = new ChannelPool(() => {
-  const url = new URL(CHANNELS_PATH, location.href)
+  const url = new URL(CHANNELS_URL, location.href)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const uid = signedInAs()
   if (uid) url.searchParams.set(PAGE_OWNER_PARAM, uid)
@@ -28,7 +28,7 @@ class PooledSocket extends Channel {
 
 /** document：接着用已有的文档，同步只走差量；缺省新建一份 */
 export function openCollabDoc(name: string, document?: Y.Doc): HocuspocusProvider {
-  const socket = new HocuspocusProviderWebsocket({ url: CHANNELS_PATH, WebSocketPolyfill: PooledSocket as unknown as typeof WebSocket })
+  const socket = new HocuspocusProviderWebsocket({ url: CHANNELS_URL, WebSocketPolyfill: PooledSocket as unknown as typeof WebSocket })
   const provider = new HocuspocusProvider({ websocketProvider: socket, name, ...(document ? { document } : {}) })
   // provider.destroy() 只告诉服务端不看这份文档了，不管底下的连接，留着它会自己再连一条空的。
   // 开着的通道等服务端收完在途的改动、回头关掉它再拆；还没连上的当场拆

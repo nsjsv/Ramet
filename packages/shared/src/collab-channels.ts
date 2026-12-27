@@ -5,7 +5,11 @@
 //
 // 帧 = 1 字节种类 + 4 字节通道编号 + 内容。message 的内容是协同库的原样数据，close 的是 2 字节关闭码 + 原因，open 没有。
 
-export const CHANNELS_PATH = '/collab/channels'
+// 和一份文档一条的连接同一个路径，靠参数区分：反向代理、CDN 只放行部署说明里写的那几条 WebSocket 路径，另开一条，
+// 前面那层没跟着改的部署就连不上，而且只有一部分人连不上（按来源拦的规则），很难看出来
+export const COLLAB_PATH = '/collab'
+export const CHANNELS_PARAM = 'channels'
+export const CHANNELS_URL = `${COLLAB_PATH}?${CHANNELS_PARAM}=1`
 
 export type Frame =
   | { kind: 'open'; id: number }

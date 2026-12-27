@@ -15,7 +15,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { CHANNELS_PATH } from '@ramet/shared/collab-channels'
+import { CHANNELS_PARAM, COLLAB_PATH } from '@ramet/shared/collab-channels'
 import { PAGE_OWNER_PARAM } from '@ramet/shared/page-owner'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -591,7 +591,9 @@ export function startServer(
       ptySocketUpgrade(termWss, pool, hub, live, request, socket, head)
       return
     }
-    if (pathname !== '/collab' && !pathname.startsWith('/collab/')) {
+    // 上一版的页面不刷新也要能接着存：它连的是 /collab/channels
+    const channels = pathname === '/collab/channels' || (pathname === COLLAB_PATH && searchParams.has(CHANNELS_PARAM))
+    if (pathname !== COLLAB_PATH && !channels) {
       socket.destroy()
       return
     }
@@ -618,7 +620,7 @@ export function startServer(
           // 对方发来坏帧时 ws 会报 error 并自己断开这条；没人听的 error 会变成没接住的异常，整个进程跟着退
           ws.on('error', (err) => console.error('[collab] 连接出错', err.message))
           const context = { user, session, actor }
-          if (pathname === CHANNELS_PATH) serveChannels(ws, (channel) => hocuspocus.handleConnection(channel, request, context))
+          if (channels) serveChannels(ws, (channel) => hocuspocus.handleConnection(channel, request, context))
           else hocuspocus.handleConnection(ws, request, context)
           // 会话作废要断的是整条连接：只断文档的话，浏览器会在同一条连接上把文档再打开
           if (actor.kind === 'user') ws.on('close', live.track({ session, userId: user.id, pageId: null, drop: () => ws.close(4401, 'session ended') }))
