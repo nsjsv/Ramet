@@ -2,7 +2,8 @@
 // 按视图的 groupBy（状态 / 单选）分列，「无值」列在最前；每列各自取窗口（BoardColumn）。
 // - 拖卡片：跨列改分组属性的值；无排序时同时落在指针处（一次 PATCH set + after / before）；有排序时列内不能拖、跨列只改值；
 //   拖选中的卡片 = 拖整批，只换列；落回原处什么都不发（board-model 的 dropPlan）。
-//   拖放数据只在组件的 ref 里（同表格拖行），不进 dataTransfer 的自定义类型。
+//   落点、提示、边上自己滚在 use-card-drag.ts。鼠标放下后页面停在原地，不去找那张卡片；键盘挪的才跟过去。
+// - 列名那一排钉在顶栏下面。看板自己左右滚，里面的东西钉不到页面上，所以列名是另外一排，左右跟着看板走。
 // - 右键卡片出行菜单，最上面是能换去的列；焦点在卡片上时方向键 / hjkl 走卡片，加 Alt 挪卡片，退格删除，回车打开。
 //   拖、菜单、键盘都经 board-moves.ts 写，⌘Z / ⌘⇧Z 撤销重做；动过的卡片拿着焦点，接着按键就行。
 // - 列内「＋」：列底出一张草稿，写了标题回车才建（带上这一列的值，无值列不带），接着又是一张草稿；没写就不建。
@@ -30,9 +31,10 @@ import { TYPE_ICON } from '../prop-meta'
 import { trashRowsConfirmed } from '../row-actions'
 import { openRowMenu, rowMenuPoint, useRowMenu } from '../row-menu'
 import { groupChoices, setGroupBy } from '../schema-ops'
-import BoardColumn from './BoardColumn'
-import { boardColumns, cardProps, dropPlan, spotIn, stepNeighbors, type BoardCardRef, type BoardDrag, type BoardDropAt } from './board-model'
+import BoardColumn, { BoardColumnHead } from './BoardColumn'
+import { boardColumns, cardProps, spotIn, stepNeighbors, type BoardCardRef, type BoardDrag, type BoardDropPlan } from './board-model'
 import { createCardMoves, type CardMove } from './board-moves'
+import { useCardDrag } from './use-card-drag'
 
 const C = COPY.collection
 
@@ -82,31 +84,17 @@ const DIRECTIONS: Record<string, { x: -1 | 1; y: 0 } | { x: 0; y: -1 | 1 } | und
   KeyJ: { x: 0, y: 1 },
 }
 
-/** 拖一批时跟着指针的不是抓着的那一张，而是「N 张卡片」。浏览器在 dragstart 里就截好了图，元素下一帧就能撤 */
-function dragCount(data: DataTransfer, count: number): void {
-  const el = document.createElement('div')
-  el.className = 'cl-drag-count'
-  el.textContent = C.board.dragging(count)
-  document.body.appendChild(el)
-  data.setDragImage(el, 12, 12)
-  requestAnimationFrame(() => el.remove())
-}
-
-const sameAt = (a: BoardDropAt | null, b: BoardDropAt | null): boolean =>
-  a === b || (a !== null && b !== null && a.key === b.key && a.targetId === b.targetId && a.below === b.below)
-
 export default function BoardView({ handle, schema, view, readOnly, spaceId, onOpenRow }: Props) {
   const board = useMemo(() => boardColumns(schema, view), [schema, view])
   const props = useMemo(() => cardProps(schema, view), [schema, view])
-  const dragRef = useRef<BoardDrag | null>(null)
-  const [dragging, setDragging] = useState<BoardDrag | null>(null)
-  const [dropAt, setDropAt] = useState<BoardDropAt | null>(null)
   /** 正在写草稿的列 */
   const [draft, setDraft] = useState<string | null>(null)
   const [moves] = useState(() => createCardMoves(handle))
   const menu = useRowMenu()
   const pages = useCollectionPages()
   const boardRef = useRef<HTMLDivElement>(null)
+  const headsRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
   useKeptScroll(boardRef, view.id, 'scrollLeft')
   const picking = useRowPicking()
   const { picked, prune, clear } = picking
@@ -126,20 +114,16 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
     root: boardRef,
     item: '[data-card]',
     idOf: (el) => el.dataset.card,
-    avoid: '.cl-card, .cl-cell-pop, .cl-col-head, .cl-col-foot, .cl-more',
+    avoid: '.cl-card, .cl-cell-pop, .cl-col-foot, .cl-more',
     disabled: readOnly || !board,
     current: () => picking.picked,
     onBox: picking.setBox,
     onClick: clear,
   })
 
-  if (!board) return <BoardSetup doc={handle.doc} schema={schema} view={view} readOnly={readOnly} />
+  const drag = useCardDrag({ frame: frameRef, board: boardRef, view, cardsIn, onDrop: (cards, key, plan) => dropped(cards, key, plan) })
 
-  const endDrag = (): void => {
-    dragRef.current = null
-    setDragging(null)
-    setDropAt(null)
-  }
+  if (!board) return <BoardSetup doc={handle.doc} schema={schema} view={view} readOnly={readOnly} />
 
   const cardEl = (rowId: string): HTMLElement | null => boardRef.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(rowId)}"]`) ?? null
   /** 会改变布局的动作：卡片、草稿、列底按钮从原处滑到新位置 */
@@ -152,14 +136,21 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
   }
   const focusCard = (rowId: string | undefined): void => {
     const el = rowId === undefined ? null : cardEl(rowId)
-    el?.focus({ preventScroll: true })
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (!el) return
+    el.focus({ preventScroll: true })
+    // 刚挪过的卡片还在滑，这时量到的是半路上的位置：滑到了再滚；这中间焦点又走了就算了
+    const slides = el.getAnimations()
+    void Promise.allSettled(slides.map((a) => a.finished)).then(() => {
+      if (document.activeElement === el) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: slides.length > 0 ? 'smooth' : 'auto' })
+    })
   }
-  /** 挪卡片：动画 + 记撤销 + 焦点跟着走 */
+  /** 挪卡片：动画 + 记撤销 + 焦点跟着走（页面不动；键盘挪的由 focusCard 再滚过去） */
   const move = (list: CardMove[]): void => {
-    if (list.length === 0) return
+    const [first] = list
+    if (!first) return
     animate(() => moves.run(list))
-    focusCard(list[0]?.rowId)
+    // 挪进被筛掉的那一列，卡片就收走了：焦点留在看板上，⌘Z 才收得到
+    ;(cardEl(first.rowId) ?? frameRef.current)?.focus({ preventScroll: true })
   }
   /** 动作作用于哪些卡片：这一张在选中的一批里 = 整批，这一张排最前 */
   const batch = (rowId: string, from: string): BoardDrag => [
@@ -174,23 +165,19 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
         .map((c) => ({ rowId: c.rowId, prop: board.prop.id, before: { key: c.from, at: null }, after: { key, at: null } })),
     )
 
-  const drop = (at: BoardDropAt, rows: readonly CollectionRow[]): void => {
-    const drag = dragRef.current
-    endDrag()
-    if (!drag) return
-    const plan = dropPlan(view, drag, at, rows)
-    if (!plan) return
+  const dropped = (cards: BoardDrag, key: string, plan: BoardDropPlan): void =>
     move(
-      drag
+      cards
         .filter((c) => plan.rowIds.includes(c.rowId))
         .map((c) => ({
           rowId: c.rowId,
           prop: board.prop.id,
           before: { key: c.from, at: plan.neighbors && spotIn(cardsIn(c.from), c.rowId) },
-          after: { key: at.key, at: plan.neighbors },
+          after: { key, at: plan.neighbors },
         })),
     )
-  }
+
+  const showDraft = (key: string, open: boolean): void => animate(() => setDraft((cur) => (open ? key : cur === key ? null : cur)))
 
   const create = (key: string, title: string): void => {
     const set = key && view.groupBy ? { [view.groupBy]: key } : undefined
@@ -231,10 +218,10 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
     const at = board.columns.findIndex((c) => c.key === card.from)
     if (e.altKey) {
       const next = board.columns[at + dir.x]
-      if (dir.x) return next && regroup(batch(rowId, card.from), next.key)
-      const neighbors = view.sorts.length === 0 ? stepNeighbors(rows, rowId, dir.y) : null
+      const neighbors = dir.y && view.sorts.length === 0 ? stepNeighbors(rows, rowId, dir.y) : null
+      if (dir.x && next) regroup(batch(rowId, card.from), next.key)
       if (neighbors) move([{ rowId, prop: board.prop.id, before: { key: card.from, at: spotIn(rows, rowId) }, after: { key: card.from, at: neighbors } }])
-      return
+      return focusCard(rowId)
     }
     if (!dir.x) return focusCard(rows[rows.findIndex((r) => r.id === rowId) + dir.y]?.id)
     // 左右：跳过空列，落在高度最接近的那张上
@@ -283,50 +270,62 @@ export default function BoardView({ handle, schema, view, readOnly, spaceId, onO
       )}
       {marquee.layer}
       {/* tabIndex：点看板空白处也算焦点在看板里，⌘Z 才收得到 */}
-      <div ref={boardRef} className="cl-board" tabIndex={-1} onPointerDown={marquee.onPointerDown} onKeyDown={onKeyDown}>
-        {board.columns.map((col) => (
-          <BoardColumn
-            key={col.key}
-            handle={handle}
-            view={view}
-            col={col}
-            status={board.prop.type === 'status'}
-            cardProps={props}
-            spaceId={spaceId}
-            readOnly={readOnly}
-            dragging={dragging}
-            dragNow={() => dragRef.current}
-            dropAt={dropAt}
-            drafting={draft === col.key}
-            picked={picked}
-            onPick={(rowId, shift) => picking.pick(rowId, shift, loaded().map((c) => c.rowId))}
-            onOpenRow={onOpenRow}
-            onMenu={(e, rowId) => openMenu(e, rowId, col.key)}
-            onDraft={(open) => animate(() => setDraft((cur) => (open ? col.key : cur === col.key ? null : cur)))}
-            onCreate={(title) => create(col.key, title)}
-            onRename={(rowId, title) => {
-              // 只敲了空白 = 没起名：不发改名（改名会触发一次全站页面列表重拉）
-              if (title.trim()) void handle.renameRow(rowId, title)
-            }}
-            onDragStart={(e, rowId) => {
-              const drag = batch(rowId, col.key)
-              dragRef.current = drag
-              if (drag.length > 1) dragCount(e.dataTransfer, drag.length)
-              // 推迟一帧再变淡：dragstart 里同步改样式，浏览器截的拖动影像也会是淡的
-              requestAnimationFrame(() => {
-                if (dragRef.current === drag) setDragging(drag)
-              })
-            }}
-            onDragEnd={endDrag}
-            onHover={(key, at) =>
-              setDropAt((cur) => {
-                if (at === null) return cur?.key === key ? null : cur
-                return sameAt(cur, at) ? cur : at
-              })
-            }
-            onDrop={drop}
-          />
-        ))}
+      <div ref={frameRef} className="cl-board-frame" tabIndex={-1} onKeyDown={onKeyDown}>
+        <div
+          ref={headsRef}
+          className="cl-board-heads"
+          onWheel={(e) => {
+            if (boardRef.current) boardRef.current.scrollLeft += e.deltaX
+          }}
+        >
+          {board.columns.map((col) => (
+            <BoardColumnHead
+              key={col.key}
+              handle={handle}
+              view={view}
+              col={col}
+              status={board.prop.type === 'status'}
+              readOnly={readOnly}
+              over={drag.dropAt?.key === col.key}
+              onDraft={(open) => showDraft(col.key, open)}
+            />
+          ))}
+        </div>
+        <div
+          ref={boardRef}
+          className="cl-board"
+          onPointerDown={marquee.onPointerDown}
+          onScroll={(e) => {
+            if (headsRef.current) headsRef.current.scrollLeft = e.currentTarget.scrollLeft
+          }}
+        >
+          {board.columns.map((col) => (
+            <BoardColumn
+              key={col.key}
+              handle={handle}
+              view={view}
+              col={col}
+              cardProps={props}
+              spaceId={spaceId}
+              readOnly={readOnly}
+              dragging={drag.dragging}
+              dropAt={drag.dropAt}
+              drafting={draft === col.key}
+              picked={picked}
+              onPick={(rowId, shift) => picking.pick(rowId, shift, loaded().map((c) => c.rowId))}
+              onOpenRow={onOpenRow}
+              onMenu={(e, rowId) => openMenu(e, rowId, col.key)}
+              onDraft={(open) => showDraft(col.key, open)}
+              onCreate={(title) => create(col.key, title)}
+              onRename={(rowId, title) => {
+                // 只敲了空白 = 没起名：不发改名（改名会触发一次全站页面列表重拉）
+                if (title.trim()) void handle.renameRow(rowId, title)
+              }}
+              onDragStart={(e, rowId) => drag.start(e, batch(rowId, col.key))}
+              onDragEnd={drag.end}
+            />
+          ))}
+        </div>
       </div>
     </>
   )

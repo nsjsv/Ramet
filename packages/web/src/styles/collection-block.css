@@ -54,7 +54,7 @@
 
 /* 看板伸出正文列（仿 Notion，同正文表格，collection/block-view.tsx 经 editor/bleed.ts 量出 --bleed-l / --bleed-r）：
  * 负外边距伸出去、同量内边距把首列推回正文左缘，列多了横向滚动时滑进两侧留白；横向滑到头不触发浏览器左右滑动翻页 */
-.cl-block .cl-board {
+.cl-block :is(.cl-board, .cl-board-heads) {
   margin-left: calc(-1 * var(--bleed-l, 0px));
   margin-right: calc(-1 * var(--bleed-r, 0px));
   padding-left: var(--bleed-l, 0px);

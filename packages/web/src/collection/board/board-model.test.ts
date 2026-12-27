@@ -77,36 +77,36 @@ describe('落点', () => {
 
   test('跨列：改值 + 落点邻居；无值列写 null；空列只改值', () => {
     const drag = only('a', TODO)
-    expect(dropPlan(manual, drag, { key: DOING, targetId: 'c', below: false }, doing)).toEqual({
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: 'c' }, doing)).toEqual({
       rowIds: ['a'],
       set: { sts001: DOING },
       neighbors: { after: 'b', before: 'c' },
     })
-    expect(dropPlan(manual, drag, { key: DOING, targetId: null, below: false }, doing)).toEqual({
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: null }, doing)).toEqual({
       rowIds: ['a'],
       set: { sts001: DOING },
       neighbors: { after: 'c', before: null },
     })
-    expect(dropPlan(manual, drag, { key: '', targetId: null, below: false }, [])).toEqual({ rowIds: ['a'], set: { sts001: null }, neighbors: null })
+    expect(dropPlan(manual, drag, { key: '', beforeId: null }, [])).toEqual({ rowIds: ['a'], set: { sts001: null }, neighbors: null })
   })
 
   test('列内：只挪顺序；落回原处 = null', () => {
     const drag = only('b', DOING)
-    expect(dropPlan(manual, drag, { key: DOING, targetId: 'c', below: true }, doing)).toEqual({
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: null }, doing)).toEqual({
       rowIds: ['b'],
       set: null,
       neighbors: { after: 'c', before: null },
     })
-    expect(dropPlan(manual, drag, { key: DOING, targetId: 'c', below: false }, doing)).toBeNull()
-    expect(dropPlan(manual, drag, { key: DOING, targetId: 'b', below: true }, doing)).toBeNull()
-    expect(dropPlan(manual, only('c', DOING), { key: DOING, targetId: null, below: false }, doing)).toBeNull()
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: 'c' }, doing)).toBeNull()
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: 'b' }, doing)).toBeNull()
+    expect(dropPlan(manual, only('c', DOING), { key: DOING, beforeId: null }, doing)).toBeNull()
   })
 
   test('有排序：列内不能拖；跨列只改值', () => {
     expect(canDrop(sorted, only('b', DOING), DOING)).toBe(false)
     expect(canDrop(manual, only('b', DOING), DOING)).toBe(true)
-    expect(dropPlan(sorted, only('b', DOING), { key: DOING, targetId: 'c', below: true }, doing)).toBeNull()
-    expect(dropPlan(sorted, only('a', TODO), { key: DOING, targetId: 'c', below: false }, doing)).toEqual({
+    expect(dropPlan(sorted, only('b', DOING), { key: DOING, beforeId: null }, doing)).toBeNull()
+    expect(dropPlan(sorted, only('a', TODO), { key: DOING, beforeId: 'c' }, doing)).toEqual({
       rowIds: ['a'],
       set: { sts001: DOING },
       neighbors: null,
@@ -115,7 +115,7 @@ describe('落点', () => {
 
   test('拖一批：只换列，已经在那一列的不动；全在那一列就不接', () => {
     const drag: BoardDrag = [{ rowId: 'a', from: TODO }, { rowId: 'b', from: DOING }, { rowId: 'x', from: DONE }]
-    expect(dropPlan(manual, drag, { key: DOING, targetId: 'c', below: false }, doing)).toEqual({ rowIds: ['a', 'x'], set: { sts001: DOING }, neighbors: null })
+    expect(dropPlan(manual, drag, { key: DOING, beforeId: 'c' }, doing)).toEqual({ rowIds: ['a', 'x'], set: { sts001: DOING }, neighbors: null })
     expect(canDrop(manual, [{ rowId: 'b', from: DOING }, { rowId: 'c', from: DOING }], DOING)).toBe(false)
   })
 

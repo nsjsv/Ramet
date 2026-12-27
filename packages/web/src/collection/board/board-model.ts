@@ -54,8 +54,8 @@ export function hasValue(row: CollectionRow, prop: CollectionProp): boolean {
 export type BoardCardRef = { rowId: string; from: string }
 /** 正在拖的卡片，抓着的那张在最前；拖的是选中的一批时有好几张 */
 export type BoardDrag = readonly [BoardCardRef, ...BoardCardRef[]]
-/** 落点：哪一列、落在哪张卡片的前 / 后；targetId = null = 列的空白处（插在已加载的末尾） */
-export type BoardDropAt = { key: string; targetId: string | null; below: boolean }
+/** 落点：哪一列、落在哪张卡片前面；beforeId = null = 接在已加载的末尾 */
+export type BoardDropAt = { key: string; beforeId: string | null }
 /** 手动顺序里的位置：夹在哪两张中间 */
 export type Between = { after: string | null; before: string | null }
 /** 落下后要做的写：rowIds 改分组属性成 set（null = 不改），neighbors = 新的前后邻居（null = 不挪手动顺序） */
@@ -75,9 +75,9 @@ export function dropPlan(view: CollectionView, drag: BoardDrag, at: BoardDropAt,
   if (view.sorts.length > 0 || drag.length > 1) return set ? { rowIds: moving, set, neighbors: null } : null
   const [{ rowId }] = drag
   const others = rows.filter((r) => r.id !== rowId)
-  // 空白处 = 接在已加载的最后一张后面；列没取完时服务端按全局手动顺序补上真正的下一张
-  const target = at.targetId ?? others.at(-1)?.id ?? null
-  const below = at.targetId === null ? true : at.below
+  // 末尾 = 已加载的最后一张后面；列没取完时服务端按全局手动顺序补上真正的下一张
+  const target = at.beforeId ?? others.at(-1)?.id ?? null
+  const below = at.beforeId === null
   const neighbors = target === null ? null : set ? insertNeighbors(others, target, below) : dropNeighbors(rows, rowId, target, below)
   if (!set && !neighbors) return null
   return { rowIds: [rowId], set, neighbors }
