@@ -23,6 +23,7 @@ import { caretNear, selectBlocks } from './block-select'
 import { startTitleSession } from './title-session'
 import { configSlash, slash, slashSession } from './slash'
 import { blankClick } from './blank-click'
+import { boardGuard } from './board-guard'
 import { configDocMention, docMention } from './doc-mention'
 import { openAiComment } from '../comments/comment-entry'
 import { configClipboardText, configMarkdownOut, configPaste, extraInputRules } from './markdown'
@@ -343,6 +344,7 @@ export function startEditorSession(deps: EditorSessionDeps): () => void {
       .use(linkNotInclusive) // 链接末尾继续打字 / 回车不续链接 mark（同名原位替换，排在 commonmark 之后）
       .use(ui(() => blockSelectKeys)) // 块选区键位 / 剪贴板 / 整段拖放（必须排在所有 keymap 之前：块选时 PM 只有个折叠 caret）
       .use(ui(() => shortcutKeys)) // 快捷键（链接、删除线、块类型；说明表同源，见 shortcuts.ts）
+      .use(ui(() => boardGuard)) // 看板旁边的退格 / Delete / 打字不带走它（选中整块的按键归上一个，其余编辑键在它后面）
       .use(ui(() => editingKeys)) // 块首退格去样式、跨块删除、Tab 缩进、副本 / 移动、Mod-A 两段式（排在消息块 / 列表 keymap 前）
       .use(userMessageSchema) // 用户消息块节点：公开页/协同对端 schema 必须同名同 attrs
       .use(ui(() => userMessageView)) // 改 agent/cwd/opts 只改 data-*，不重建块 DOM（否则光标丢）

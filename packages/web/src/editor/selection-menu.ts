@@ -14,7 +14,6 @@ import { tooltipFactory, TooltipProvider } from '@milkdown/kit/plugin/tooltip'
 import type { Ctx } from '@milkdown/kit/ctx'
 import { toggleMark } from '@milkdown/kit/prose/commands'
 import type { Node as PMNode } from '@milkdown/kit/prose/model'
-import { TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { posToDOMRect } from '@milkdown/kit/prose'
 import { copyText } from '../clipboard'
@@ -365,17 +364,7 @@ export function configSelectionMenu(ctx: Ctx, pageId: string) {
           showTimer = undefined
         }
       }
-      const selectable = (): boolean => {
-        if (!view.editable) return menuRange(view) !== null
-        const { selection, doc } = view.state
-        return (
-          !selection.empty &&
-          !selection.$from.parent.type.spec.code &&
-          !!doc.textBetween(selection.from, selection.to).length &&
-          view.hasFocus() &&
-          view.editable
-        )
-      }
+      const selectable = (): boolean => menuRange(view) !== null && (!view.editable || view.hasFocus())
       const onMouseDown = (e: MouseEvent) => {
         if (e.button === 0) {
           dragging = true
@@ -398,19 +387,15 @@ export function configSelectionMenu(ctx: Ctx, pageId: string) {
       }
       view.dom.addEventListener('mousedown', onMouseDown)
       window.addEventListener('mouseup', onMouseUp)
-      // 代码块内选区：mark 套不上去（marks:""），菜单只会是摆设，所以自备选区判据。
-      // 默认判据在 provider 私有方法里包不住，这里照抄它的语义：非空文本选区 + 焦点 + 可编辑
+      // 只认选中了字（menuRange）：编辑器选中整块（看板、图片）不是人在选字，删掉旁边的一段就会落成这样
       const provider = new TooltipProvider({
         content,
         debounce: 0,
         shouldShow: (v) => {
           if (linkEditor.isOpen()) return true // 链接输入框开着：焦点在输入框里、选区可能是折叠的（Mod-K 插入新链接）
           if (dragging) return false
-          if (!v.editable) return menuRange(v) !== null
-          const { selection, doc } = v.state
-          if (selection.empty || selection.$from.parent.type.spec.code) return false
-          if (!doc.textBetween(selection.from, selection.to).length && selection instanceof TextSelection) return false
-          return v.hasFocus() || content.contains(document.activeElement)
+          if (menuRange(v) === null) return false
+          return !v.editable || v.hasFocus() || content.contains(document.activeElement)
         },
       })
       linkOpeners.set(view, (range) => {
